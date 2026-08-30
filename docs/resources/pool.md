@@ -3,12 +3,12 @@
 page_title: "libvirt_pool Resource - terraform-provider-libvirt"
 subcategory: ""
 description: |-
-  Storage pool for managing storage volumes
+  
 ---
 
 # libvirt_pool (Resource)
 
-Storage pool for managing storage volumes
+
 
 
 
@@ -17,40 +17,115 @@ Storage pool for managing storage volumes
 
 ### Required
 
-- `name` (String) Sets the unique name for the storage pool, required for identification on the host.
-- `type` (String) Specifies the type of the storage pool being defined.
+- `name` (String) Sets the storage pool name, which must be unique on the host and is required when defining a pool.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+- `type` (String) Sets the storage pool backend type, such as "dir", "fs", "netfs", "logical", "disk", "iscsi", "scsi", "mpath", or "zfs", which determines which source/target sub-elements are valid.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-xml>
 
 ### Optional
 
-- `allocation_unit` (String) Specifies the unit type for the pool's allocated storage, defining measurement standards.
-- `available_unit` (String) Sets the unit type for measuring available storage within the pool.
-- `capacity_unit` (String) Specifies the unit type for measuring the total capacity of the storage pool.
-- `features` (Attributes) Defines optional features supported by the storage pool, enhancing functional capabilities. (see [below for nested schema](#nestedatt--features))
-- `refresh` (Attributes) Controls the refresh behavior of the storage pool and associated volumes. (see [below for nested schema](#nestedatt--refresh))
-- `source` (Attributes) Source location for the storage pool (see [below for nested schema](#nestedatt--source))
-- `target` (Attributes) Target path and permissions for the storage pool (see [below for nested schema](#nestedatt--target))
+- `allocation_unit` (String) Sets the unit used for the storage_pool.allocation value (for example, "bytes", "KiB", "MiB", "GiB"); if unset, libvirt’s default unit (typically bytes) is used.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+- `available_unit` (String) Sets the unit used for the storage_pool.available value (for example, "bytes", "KiB", "MiB", "GiB"); if unset, libvirt’s default unit (typically bytes) is used.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+- `capacity_unit` (String) Sets the unit used for the storage_pool.capacity value (for example, "bytes", "KiB", "MiB", "GiB"); if unset, libvirt’s default unit (typically bytes) is used.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+- `create` (Attributes) Experimental: provider-specific lifecycle controls for create-time operations after pool definition. Subject to change in future releases. (see [below for nested schema](#nestedatt--create))
+- `destroy` (Attributes) Experimental: provider-specific lifecycle controls for delete-time operations beyond undefine. Subject to change in future releases. (see [below for nested schema](#nestedatt--destroy))
+- `features` (Attributes) Enables optional storage-pool-specific features such as copy-on-write behavior. (see [below for nested schema](#nestedatt--features))
+- `fs_commandline` (Attributes) (see [below for nested schema](#nestedatt--fs_commandline))
+- `rbd_commandline` (Attributes) (see [below for nested schema](#nestedatt--rbd_commandline))
+- `refresh` (Attributes) Configures optional refresh behavior for the pool and its volumes, controlling how allocation statistics are recomputed. (see [below for nested schema](#nestedatt--refresh))
+- `source` (Attributes) Defines the source backing for the storage pool (e.g., device, host, directory, or network export), specific to the chosen pool type. (see [below for nested schema](#nestedatt--source))
+- `target` (Attributes) (see [below for nested schema](#nestedatt--target))
 
 ### Read-Only
 
-- `allocation` (Number) Configures the amount of storage allocated to the pool, determining capacity usage.
-- `available` (Number) Indicates the amount of available storage within the pool for new allocations.
-- `capacity` (Number) Configures the total capacity of the storage pool, defining its maximum size.
+- `allocation` (Number) Exposes the current amount of space in the pool that is allocated to volumes; value is computed by libvirt and expressed in the unit indicated by storage_pool.allocation_unit.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+- `available` (Number) Exposes the currently available (free) space in the pool; value is computed by libvirt and expressed in the unit indicated by storage_pool.available_unit.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+- `capacity` (Number) Exposes the total logical capacity of the storage pool; value is computed by libvirt and expressed in the unit indicated by storage_pool.capacity_unit.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
 - `id` (String) Pool UUID (same as uuid)
-- `uuid` (String) Sets the universally unique identifier for the storage pool.
+- `uuid` (String) Exposes the libvirt-assigned UUID of the storage pool; if not specified by the user, it is generated and managed by libvirt.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-general-metadata>
+
+<a id="nestedatt--create"></a>
+### Nested Schema for `create`
+
+Optional:
+
+- `autostart` (Boolean) Experimental: whether to set pool autostart on the host. Defaults to true. Subject to change.
+- `build` (Boolean) Experimental: whether to run StoragePoolBuild for this pool. If unset, provider default behavior applies. Subject to change.
+- `start` (Boolean) Experimental: whether to start the pool after definition. Defaults to true. Subject to change.
+
+
+<a id="nestedatt--destroy"></a>
+### Nested Schema for `destroy`
+
+Optional:
+
+- `delete` (Boolean) Experimental: whether to run StoragePoolDelete on destroy. If unset, provider default behavior applies. Subject to change.
+
 
 <a id="nestedatt--features"></a>
 ### Nested Schema for `features`
 
 Optional:
 
-- `cow` (Attributes) Indicates whether copy-on-write (COW) is enabled for the storage pool's images. (see [below for nested schema](#nestedatt--features--cow))
+- `cow` (Attributes) Enables configuration of the copy-on-write (COW) feature for filesystems that support it in this storage pool. (see [below for nested schema](#nestedatt--features--cow))
 
 <a id="nestedatt--features--cow"></a>
 ### Nested Schema for `features.cow`
 
 Required:
 
-- `state` (String) Configures the state of the copy-on-write feature within the storage pool.
+- `state` (String) Sets whether filesystem-level copy-on-write is enabled for images in the pool; valid values are "on" or "off".
+
+See: <https://libvirt.org/formatstorage.html#features>
+
+
+
+<a id="nestedatt--fs_commandline"></a>
+### Nested Schema for `fs_commandline`
+
+Optional:
+
+- `options` (Attributes List) (see [below for nested schema](#nestedatt--fs_commandline--options))
+
+<a id="nestedatt--fs_commandline--options"></a>
+### Nested Schema for `fs_commandline.options`
+
+Required:
+
+- `name` (String)
+
+
+
+<a id="nestedatt--rbd_commandline"></a>
+### Nested Schema for `rbd_commandline`
+
+Optional:
+
+- `options` (Attributes List) (see [below for nested schema](#nestedatt--rbd_commandline--options))
+
+<a id="nestedatt--rbd_commandline--options"></a>
+### Nested Schema for `rbd_commandline.options`
+
+Required:
+
+- `name` (String)
+- `value` (String)
 
 
 
@@ -59,14 +134,16 @@ Required:
 
 Optional:
 
-- `volume` (Attributes) Configures the refresh settings for individual volumes within the storage pool. (see [below for nested schema](#nestedatt--refresh--volume))
+- `volume` (Attributes) Configures per-volume refresh behavior for the pool, including how each volume’s allocation is calculated. (see [below for nested schema](#nestedatt--refresh--volume))
 
 <a id="nestedatt--refresh--volume"></a>
 ### Nested Schema for `refresh.volume`
 
 Required:
 
-- `allocation` (String) Defines how allocation amounts are calculated during the refresh operation for the volume.
+- `allocation` (String) Sets the method used to compute volume allocation during refresh; valid values are those supported by libvirt for the pool type (user-provided, e.g. "physical" vs "logical" where applicable).
+
+See: <https://libvirt.org/formatstorage.html#refresh-overrides>
 
 
 
@@ -75,51 +152,79 @@ Required:
 
 Optional:
 
-- `adapter` (Attributes) Configures the details of the adapter used for connecting to the storage source. (see [below for nested schema](#nestedatt--source--adapter))
-- `auth` (Attributes) Specifies the authentication method used when connecting to the storage source. (see [below for nested schema](#nestedatt--source--auth))
-- `device` (Attributes List) Specifies the device to be used as the source for the storage pool. (see [below for nested schema](#nestedatt--source--device))
-- `dir` (Attributes) Indicates the directory used as a source for the storage pool. (see [below for nested schema](#nestedatt--source--dir))
-- `format` (Attributes) Sets the format of the storage source being used, affecting how data is stored and accessed. (see [below for nested schema](#nestedatt--source--format))
-- `host` (Attributes List) Specifies the host details for connecting to the storage source. (see [below for nested schema](#nestedatt--source--host))
-- `initiator` (Attributes) Defines the iSCSI initiator settings associated with the storage source. (see [below for nested schema](#nestedatt--source--initiator))
-- `name` (String) Specifies the name of the source for the storage pool.
-- `product` (Attributes) Identifies the product details associated with the storage source. (see [below for nested schema](#nestedatt--source--product))
-- `protocol` (Attributes) Sets the protocol used to connect to the storage source. (see [below for nested schema](#nestedatt--source--protocol))
-- `vendor` (Attributes) Specifies the vendor information for the storage source being used. (see [below for nested schema](#nestedatt--source--vendor))
+- `adapter` (Attributes) Configures an HBA/adapter description for pools that use host adapters (e.g., iSCSI or SCSI pools), including addressing and management attributes. (see [below for nested schema](#nestedatt--source--adapter))
+- `auth` (Attributes) Configures optional authentication for the pool source (e.g., user/secret for iSCSI, RBD, or other networked storage), with credentials defined according to the backend. (see [below for nested schema](#nestedatt--source--auth))
+- `device` (Attributes List) Configures a source block device used by the storage pool (for example, for disk, logical, iscsi, or scsi pools), including its path and optional partitioning/extents metadata.
+
+See: <https://libvirt.org/formatstorage.html#source-elements> (see [below for nested schema](#nestedatt--source--device))
+- `dir` (Attributes) Configures a source directory used by the storage pool backend (for example, for dir, fs, netfs, or vstorage-style pools). (see [below for nested schema](#nestedatt--source--dir))
+- `format` (Attributes) Declares the low-level format of the pool source, where supported (for example, the filesystem type or protocol-specific format). (see [below for nested schema](#nestedatt--source--format))
+- `host` (Attributes List) Configures a remote host used as the source of the storage pool, including hostname and optional port (for example, an NFS or iSCSI server).
+
+See: <https://libvirt.org/formatstorage.html#source-elements> (see [below for nested schema](#nestedatt--source--host))
+- `initiator` (Attributes) Configures iSCSI initiator information for the pool source, allowing the host to identify itself to an iSCSI target. (see [below for nested schema](#nestedatt--source--initiator))
+- `name` (String) Sets an optional human-readable name for the storage pool source, whose semantics depend on the specific pool type and are otherwise user-provided.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `product` (Attributes) Enables specifying a product descriptor for the storage pool source, typically used together with vendor information for device-based pools. (see [below for nested schema](#nestedatt--source--product))
+- `protocol` (Attributes) Enables defining a network storage protocol block for the pool source (for example, RBD, Gluster, or other supported protocols), with details provided by its child attributes. (see [below for nested schema](#nestedatt--source--protocol))
+- `vendor` (Attributes) Enables specifying a vendor descriptor for the storage pool source, typically paired with a product to identify the backing storage hardware. (see [below for nested schema](#nestedatt--source--vendor))
 
 <a id="nestedatt--source--adapter"></a>
 ### Nested Schema for `source.adapter`
 
 Optional:
 
-- `managed` (Boolean) Indicates whether the adapter is managed by the virtualization framework.
-- `name` (String) Sets the name of the adapter for identification purposes.
-- `parent` (String) Specifies the parent identifier of the adapter if applicable, linking it to a higher-level entity.
-- `parent_addr` (Attributes) Provides the address details of the adapter's parent device. (see [below for nested schema](#nestedatt--source--adapter--parent_addr))
-- `type` (String) Sets the type of the adapter being used for the storage source connection.
-- `wwnn` (String) Defines the World Wide Name for the node of the adapter used in the storage source context.
-- `wwpn` (String) Configures the World Wide Name for the portal of the adapter connected to the storage source.
+- `managed` (Boolean) Controls whether libvirt manages the adapter’s login/session; accepts "yes" or "no" and is interpreted as a boolean.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `name` (String) Sets the adapter name for the pool source, typically the host HBA or interface identifier (user-provided string, such as "host0").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `parent` (String) Sets an optional parent adapter identifier if the specified adapter is a child of another adapter (user-provided string).
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `parent_addr` (Attributes) Configures the PCI-style address and unique ID of the parent adapter for the storage pool source. (see [below for nested schema](#nestedatt--source--adapter--parent_addr))
+- `type` (String) Sets the adapter type for the pool source (e.g., HBA type); value is user-provided and must be supported by the chosen pool backend.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `wwnn` (String) Sets the World Wide Node Name (WWNN) for a Fibre Channel adapter; value is a user-provided FC WWN string (e.g., "5005076802401234").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `wwpn` (String) Sets the World Wide Port Name (WWPN) for a Fibre Channel adapter; value is a user-provided FC WWN string (e.g., "5005076802456789").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 <a id="nestedatt--source--adapter--parent_addr"></a>
 ### Nested Schema for `source.adapter.parent_addr`
 
 Required:
 
-- `unique_id` (Number) Provides a unique identifier for the address of the parent adapter.
+- `unique_id` (Number) Sets the required unique identifier for the parent adapter address, used by libvirt to distinguish this adapter instance (user-provided string).
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 Optional:
 
-- `address` (Attributes) Configures the address information related to the parent device of the adapter. (see [below for nested schema](#nestedatt--source--adapter--parent_addr--address))
+- `address` (Attributes) Provides the structured PCI address of the parent adapter (domain, bus, slot, function). (see [below for nested schema](#nestedatt--source--adapter--parent_addr--address))
 
 <a id="nestedatt--source--adapter--parent_addr--address"></a>
 ### Nested Schema for `source.adapter.parent_addr.address`
 
 Optional:
 
-- `bus` (Number) Specifies the bus identifier for the parent address.
-- `domain` (Number) Defines the domain associated with the parent address of the adapter.
-- `function` (Number) Configures the function field for the address of the adapter's parent device.
-- `slot` (Number) Indicates the slot number for the adapter's parent address.
+- `bus` (Number) Sets the PCI bus number of the parent adapter; value is user-provided, typically in decimal (e.g., "0", "3").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `domain` (Number) Sets the PCI domain number of the parent adapter; value is user-provided, typically "0" on most systems.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `function` (Number) Sets the PCI function number of the parent adapter; value is user-provided, typically 0–7 (e.g., "0").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `slot` (Number) Sets the PCI slot number of the parent adapter; value is user-provided, typically in decimal (e.g., "0", "1", "10").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 
@@ -129,23 +234,28 @@ Optional:
 
 Required:
 
-- `type` (String) Configures the type of authentication mechanism to be used on the storage source connection.
-- `username` (String) Sets the username for authenticating access to the storage source.
+- `type` (String) Sets the authentication type used by the pool source, for example "ceph" for RBD pools or other backend-specific values; the value is user-provided but must match what the storage backend expects.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `username` (String) Sets the username or client identifier used when authenticating to the storage backend (for example, a Ceph client name like "client.admin" or an iSCSI user).
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 Optional:
 
-- `secret` (Attributes) Defines the secret used for authenticated access to the storage source. (see [below for nested schema](#nestedatt--source--auth--secret))
+- `secret` (Attributes) Configures the libvirt secret used for authenticating access to the storage pool source (for example, an RBD or iSCSI password); either a secret UUID or a usage name must be provided via child attributes. (see [below for nested schema](#nestedatt--source--auth--secret))
 
 <a id="nestedatt--source--auth--secret"></a>
 ### Nested Schema for `source.auth.secret`
 
 Optional:
 
-- `usage` (String) Indicates the intended usage for the authentication secret.
+- `usage` (String) Sets the application-specific usage name of the secret to use for pool authentication, as defined in the corresponding libvirt secret object (user-provided string such as "ceph-secret").
 
-Read-Only:
+See: <https://libvirt.org/formatstorage.html#source-elements>
+- `uuid` (String) Exposes the UUID of the libvirt secret used for pool authentication; this is computed from the referenced secret and must be a valid libvirt UUID string when set.
 
-- `uuid` (String) Sets the UUID for the authentication secret tied to the storage source connection.
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 
@@ -154,20 +264,30 @@ Read-Only:
 
 Required:
 
-- `path` (String) Specifies the physical path to the device used as the source for the storage pool.
+- `path` (String) Sets the absolute path of the source block device used by the pool, such as "/dev/sdb" or "/dev/mapper/mpath0".
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 Optional:
 
-- `free_extents` (Attributes List) Controls the free extents available for allocation within the source device. (see [below for nested schema](#nestedatt--source--device--free_extents))
-- `part_separator` (String) Configures the separator character used for partitioning in the device path.
+- `free_extents` (Attributes List) Describes one or more free extents on the source device that are available for allocation by the pool, each defined by a start and end offset.
+
+See: <https://libvirt.org/formatstorage.html#device-extents> (see [below for nested schema](#nestedatt--source--device--free_extents))
+- `part_separator` (String) Sets the character used to separate the base device name from partition numbers (for example, "p" for devices like "/dev/nvme0n1p1"); the value is user-provided and backend-specific.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 <a id="nestedatt--source--device--free_extents"></a>
 ### Nested Schema for `source.device.free_extents`
 
 Required:
 
-- `end` (Number) Indicates the end value for the free extents available in the source device.
-- `start` (Number) Defines the starting point for the free extents in the source device.
+- `end` (Number) Sets the end offset of a free extent on the device, expressed in bytes as an integer greater than the start offset.
+
+See: <https://libvirt.org/formatstorage.html#device-extents>
+- `start` (Number) Sets the start offset of a free extent on the device, expressed in bytes as a non-negative integer.
+
+See: <https://libvirt.org/formatstorage.html#device-extents>
 
 
 
@@ -176,7 +296,9 @@ Required:
 
 Required:
 
-- `path` (String) Provides the path to the directory that serves as a source for the storage pool.
+- `path` (String) Sets the absolute path to the source directory for the pool, such as "/var/lib/libvirt/images" or a mounted filesystem root.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 <a id="nestedatt--source--format"></a>
@@ -184,7 +306,9 @@ Required:
 
 Required:
 
-- `type` (String) Defines the specific type of format for the storage source.
+- `type` (String) Sets the source format type string, such as "ext4", "xfs", "nfs", or other backend-specific formats; the value is user-provided but must be valid for the chosen pool type.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 <a id="nestedatt--source--host"></a>
@@ -192,11 +316,15 @@ Required:
 
 Required:
 
-- `name` (String) Sets the name of the host where the storage source is located.
+- `name` (String) Sets the hostname or IP address of the remote storage server, such as "storage.example.com" or "192.0.2.10".
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 Optional:
 
-- `port` (String) Configures the port number to be used for connecting to the storage source on the host.
+- `port` (String) Optionally sets the TCP port used to connect to the remote storage server; if omitted, the backend’s default port is used.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 <a id="nestedatt--source--initiator"></a>
@@ -204,14 +332,16 @@ Optional:
 
 Optional:
 
-- `iqn` (Attributes) Configures the iSCSI Qualified Name (IQN) for the initiator connecting to the storage source. (see [below for nested schema](#nestedatt--source--initiator--iqn))
+- `iqn` (Attributes) Sets the iSCSI Qualified Name (IQN) of the initiator, such as "iqn.1993-08.org.debian:01:123456789"; the value must be a valid IQN string. (see [below for nested schema](#nestedatt--source--initiator--iqn))
 
 <a id="nestedatt--source--initiator--iqn"></a>
 ### Nested Schema for `source.initiator.iqn`
 
 Optional:
 
-- `name` (String) Sets the name attribute of the iSCSI IQN for identification.
+- `name` (String) Sets the iSCSI initiator IQN name used by the storage pool when authenticating to an iSCSI target; the value is user-provided and should be a valid IQN string (for example, "iqn.1994-05.com.redhat:client1").
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 
@@ -220,7 +350,9 @@ Optional:
 
 Required:
 
-- `name` (String) Configures the name attribute of the product related to the storage source.
+- `name` (String) Sets the required product name string for the storage pool source (for example, a storage array or disk product identifier); the value is user-provided.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 <a id="nestedatt--source--protocol"></a>
@@ -228,7 +360,9 @@ Required:
 
 Required:
 
-- `version` (String) Indicates the version of the protocol being used for the connection.
+- `version` (String) Sets the required protocol version string used by the storage pool source (for example, an RBD or protocol-specific version); the value is user-provided.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 <a id="nestedatt--source--vendor"></a>
@@ -236,7 +370,9 @@ Required:
 
 Required:
 
-- `name` (String) Configures the name attribute for the vendor related to the storage source.
+- `name` (String) Sets the required vendor name string for the storage pool source (for example, "Red Hat" or a storage vendor identifier); the value is user-provided.
+
+See: <https://libvirt.org/formatstorage.html#source-elements>
 
 
 
@@ -245,33 +381,45 @@ Required:
 
 Optional:
 
-- `encryption` (Attributes) Configures the encryption settings for the storage volume. (see [below for nested schema](#nestedatt--target--encryption))
-- `path` (String) Defines the path in the host filesystem where the storage pool is mapped.
-- `permissions` (Attributes) Configures the permissions for the storage pool target. (see [below for nested schema](#nestedatt--target--permissions))
-- `timestamps` (Attributes) Sets the timestamp attributes for the storage pool target. (see [below for nested schema](#nestedatt--target--timestamps))
+- `encryption` (Attributes) Enables and configures encryption for the volume’s data, defining the cipher parameters for an encrypted image. (see [below for nested schema](#nestedatt--target--encryption))
+- `path` (String) Sets the host path where the pool target is mapped, such as a directory for a dir/fs/netfs pool or a block device for a disk/logical pool (for example, "/var/lib/libvirt/images" or "/dev/sdb").
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-target-elements>
+- `permissions` (Attributes) Sets ownership and permission metadata applied to the pool target path, controlling which user/group and mode bits are used on the backing directory or device. (see [below for nested schema](#nestedatt--target--permissions))
+- `timestamps` (Attributes) Sets explicit access, change, and modification timestamps on the pool target path when supported by the backend. (see [below for nested schema](#nestedatt--target--timestamps))
 
 <a id="nestedatt--target--encryption"></a>
 ### Nested Schema for `target.encryption`
 
 Required:
 
-- `format` (String) Defines the format of the encryption for the storage volume.
+- `format` (String) Sets the encryption format used for the volume; for LUKS volumes this is typically set to "luks".
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 
 Optional:
 
-- `cipher` (Attributes) Sets the encryption cipher for the storage volume to be applied. (see [below for nested schema](#nestedatt--target--encryption--cipher))
-- `ivgen` (Attributes) Controls the initialization vector generation settings for the encryption. (see [below for nested schema](#nestedatt--target--encryption--ivgen))
-- `secret` (Attributes) Provides the configuration for the secret used in the encryption process. (see [below for nested schema](#nestedatt--target--encryption--secret))
+- `cipher` (Attributes) Defines the encryption cipher parameters used for the volume, such as algorithm name, mode, and hash. (see [below for nested schema](#nestedatt--target--encryption--cipher))
+- `ivgen` (Attributes) Configures the initialization vector (IV) generation method for the encrypted volume; when present, both name and hash must be specified. (see [below for nested schema](#nestedatt--target--encryption--ivgen))
+- `secret` (Attributes) Configures the libvirt secret used to supply the encryption key material for the volume. (see [below for nested schema](#nestedatt--target--encryption--secret))
 
 <a id="nestedatt--target--encryption--cipher"></a>
 ### Nested Schema for `target.encryption.cipher`
 
 Required:
 
-- `hash` (String) Specifies the hash algorithm used with the encryption cipher.
-- `mode` (String) Defines the mode for the encryption cipher of the storage volume.
-- `name` (String) Sets the name of the encryption cipher for the storage volume.
-- `size` (Number) Sets the size of the encryption cipher for the storage volume.
+- `hash` (String) Sets the hash algorithm used with the encryption cipher (for example `sha256`), with the exact value being user-provided but expected to be supported by the chosen encryption format.
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
+- `mode` (String) Sets the cipher mode of operation (for example `cbc` or `xts`), with the value user-provided and constrained by the encryption backend’s supported modes.
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
+- `name` (String) Sets the base cipher algorithm name (for example `aes`), with the value user-provided and expected to be a valid algorithm for the image’s encryption format.
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
+- `size` (Number) Sets the cipher key size in bits for the encrypted storage volume (user-provided integer such as 128, 256, etc.).
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 
 
 <a id="nestedatt--target--encryption--ivgen"></a>
@@ -279,8 +427,12 @@ Required:
 
 Required:
 
-- `hash` (String) Specifies the hashing algorithm used for the initialization vector generation.
-- `name` (String) Sets the name of the initialization vector generator for the encryption.
+- `hash` (String) Sets the hash algorithm used by the IV generator (for example "sha1" or "sha256"); value is user-provided.
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
+- `name` (String) Sets the IV generation scheme name used by the encryption layer (for example "plain", "essiv", etc.); value is user-provided.
+
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 
 
 <a id="nestedatt--target--encryption--secret"></a>
@@ -288,11 +440,12 @@ Required:
 
 Required:
 
-- `type` (String) Defines the type of the secret used for encryption purposes.
+- `type` (String) Sets how the secret is referenced, typically "uuid" to reference a libvirt secret by its UUID.
 
-Read-Only:
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
+- `uuid` (String) Exposes the UUID of the libvirt secret object providing the encryption key; this is filled from the referenced secret and is read-only.
 
-- `uuid` (String) Sets the universally unique identifier (UUID) for the encryption secret.
+See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 
 
 
@@ -301,10 +454,18 @@ Read-Only:
 
 Optional:
 
-- `group` (String) Sets the group ownership for the storage pool target permissions.
-- `label` (String) Configures the label associated with the target permissions for the storage pool.
-- `mode` (String) Defines the mode (file permissions) for the storage pool target.
-- `owner` (String) Specifies the owner of the permissions for the storage pool target.
+- `group` (String) Sets the numeric group ID or group name that owns the pool target path (for example, "107" or "libvirt-qemu").
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-target-elements>
+- `label` (String) Sets an optional security label (such as an SELinux context) to apply to the pool target path; the value is user-provided and backend-specific.
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-target-elements>
+- `mode` (String) Sets the Unix permission bits for the pool target path, as an octal string such as "0755" or "0700".
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-target-elements>
+- `owner` (String) Sets the numeric user ID or username that owns the pool target path (for example, "107" or "qemu").
+
+See: <https://libvirt.org/formatstorage.html#storage-pool-target-elements>
 
 
 <a id="nestedatt--target--timestamps"></a>
@@ -312,6 +473,6 @@ Optional:
 
 Required:
 
-- `atime` (String) Configures the last access time for the storage pool target.
-- `ctime` (String) Sets the last metadata change time for the storage pool target.
-- `mtime` (String) Specifies the last modification time for the storage pool target.
+- `atime` (String) Sets the last access time for the pool target path; the value is user-provided (for example, a seconds or seconds.nanoseconds timestamp as supported by libvirt).
+- `ctime` (String) Sets the last metadata change time for the pool target path; the value is user-provided in the timestamp format expected by libvirt.
+- `mtime` (String) Sets the last data modification time for the pool target path; the value is user-provided in the timestamp format expected by libvirt.

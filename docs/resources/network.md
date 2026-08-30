@@ -3,12 +3,12 @@
 page_title: "libvirt_network Resource - terraform-provider-libvirt"
 subcategory: ""
 description: |-
-  Virtual network configuration
+  
 ---
 
 # libvirt_network (Resource)
 
-Virtual network configuration
+
 
 
 
@@ -17,53 +17,76 @@ Virtual network configuration
 
 ### Required
 
-- `name` (String) Specifies the name of the network configuration.
+- `name` (String) Sets the network’s name, which must be unique on the host and consist of alphanumeric characters plus ‘_’ or ‘-’.
+
+See: <https://libvirt.org/formatnetwork.html#general-metadata>
 
 ### Optional
 
 - `autostart` (Boolean) Whether the network should be started automatically when the host boots
-- `bandwidth` (Attributes) Configures the bandwidth settings for the virtual network, specifying what limits are applied to data transport. (see [below for nested schema](#nestedatt--bandwidth))
+- `bandwidth` (Attributes) Configures overall QoS bandwidth limits for the virtual network, enabling nested inbound/outbound rate settings when present. (see [below for nested schema](#nestedatt--bandwidth))
 - `bridge` (Attributes) (see [below for nested schema](#nestedatt--bridge))
-- `dns` (Attributes) DNS configuration for the network (see [below for nested schema](#nestedatt--dns))
-- `domain` (Attributes) Configures the domain associated with the network. (see [below for nested schema](#nestedatt--domain))
-- `forward` (Attributes) Network forwarding mode configuration (see [below for nested schema](#nestedatt--forward))
-- `ips` (Attributes List) IP address configuration for the network
+- `dns` (Attributes) Enables configuration of DNS services for the virtual network, including forwarders and static records. Presence of this block turns on DNS handling according to its child settings. (see [below for nested schema](#nestedatt--dns))
+- `dnsmasq_options` (Attributes) (see [below for nested schema](#nestedatt--dnsmasq_options))
+- `domain` (Attributes) Configures an optional DNS search domain block for the virtual network, controlling how guest hostnames are qualified and optionally whether they are registered only locally. (see [below for nested schema](#nestedatt--domain))
+- `forward` (Attributes) Configures forwarding for the virtual network, defining how traffic is connected to external networks (e.g. NAT, routed, bridge, macvtap). (see [below for nested schema](#nestedatt--forward))
+- `ips` (Attributes List) Defines one or more IP address configurations for the network, including address, DHCP, and related options for IPv4 and/or IPv6.
 
 See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--ips))
-- `ipv6` (String) Controls the usage of IPv6 in the network configuration.
-- `mac` (Attributes) Sets the MAC configuration for the network. (see [below for nested schema](#nestedatt--mac))
-- `metadata` (Attributes) Provides additional metadata relevant to the network configuration. (see [below for nested schema](#nestedatt--metadata))
-- `mtu` (Attributes) Sets the Maximum Transmission Unit (MTU) size for the network interface. (see [below for nested schema](#nestedatt--mtu))
-- `port_groups` (Attributes List) Configures port groups that define how guest connections are managed. (see [below for nested schema](#nestedatt--port_groups))
-- `port_options` (Attributes) Configures options for the network port, such as specific settings and parameters. (see [below for nested schema](#nestedatt--port_options))
-- `routes` (Attributes List) Configures static routes for the virtual network, enabling custom routing settings. (see [below for nested schema](#nestedatt--routes))
-- `trust_guest_rx_filters` (String) Indicates whether to trust the guest's RX filters, affecting network traffic filtering.
-- `virtual_port` (Attributes) Configures the virtual port associated with a port group. (see [below for nested schema](#nestedatt--virtual_port))
-- `vlan` (Attributes) Defines VLAN settings for the port group in the network configuration. (see [below for nested schema](#nestedatt--vlan))
+- `ipv6` (String) Controls whether the network provides IPv6 support, as a boolean-like flag (`yes` or `no`).
+
+See: <https://libvirt.org/formatnetwork.html#general-metadata>
+- `mac` (Attributes) Enables configuring a fixed MAC address for the network bridge device. (see [below for nested schema](#nestedatt--mac))
+- `metadata` (Attributes) Provides an arbitrary metadata container for the virtual network, typically used by higher-level tools; content is user-defined XML. (see [below for nested schema](#nestedatt--metadata))
+- `mtu` (Attributes) Configures an MTU definition block for the virtual network; include this block only when you need to override the default MTU. (see [below for nested schema](#nestedatt--mtu))
+- `port_groups` (Attributes List) Defines one or more port groups that classify guest connections on this network, each with its own settings such as virtual port parameters or QoS.
+
+See: <https://libvirt.org/formatnetwork.html#portgroups> (see [below for nested schema](#nestedatt--port_groups))
+- `port_options` (Attributes) Configures default per-port options for this virtual network, such as isolating traffic between guests connected to the same network. (see [below for nested schema](#nestedatt--port_options))
+- `routes` (Attributes List) Configures one or more static routes associated with this virtual network, informing the host about networks reachable via guests.
+
+See: <https://libvirt.org/formatnetwork.html#static-routes> (see [below for nested schema](#nestedatt--routes))
+- `trust_guest_rx_filters` (String) Controls whether the network as a whole trusts guests' receive-side filtering settings, corresponding to the yes/no trustGuestRxFilters flag on the network definition.
+
+See: <https://libvirt.org/formatnetwork.html#general-metadata>
+- `virtual_port` (Attributes) Configures virtual port profile information for this port group, enabling integration with external network switching or SDN systems. (see [below for nested schema](#nestedatt--virtual_port))
+- `vlan` (Attributes) Configures VLAN tagging behavior for this portgroup, allowing one or more VLAN tags to be applied to guest connections when the underlying network supports VLAN offload. (see [below for nested schema](#nestedatt--vlan))
 
 ### Read-Only
 
 - `id` (String) Network identifier (UUID)
-- `uuid` (String) Sets a unique identifier for the virtual network, ensuring distinct identification.
+- `uuid` (String) Exposes the network's UUID as assigned by libvirt; this is read-only and computed, and uniquely identifies the virtual network on the host.
+
+See: <https://libvirt.org/formatnetwork.html#general-metadata>
 
 <a id="nestedatt--bandwidth"></a>
 ### Nested Schema for `bandwidth`
 
 Optional:
 
-- `class_id` (Number) Sets the class identifier for the bandwidth configuration, categorizing the type of bandwidth used for the network.
-- `inbound` (Attributes) Configures the settings for outbound bandwidth, controlling the data flow sent by the network. (see [below for nested schema](#nestedatt--bandwidth--inbound))
-- `outbound` (Attributes) Configures the settings for outbound bandwidth, controlling the data flow sent by the network. (see [below for nested schema](#nestedatt--bandwidth--outbound))
+- `class_id` (Number) Sets an optional traffic classification identifier (classID) for the network's bandwidth rules; value is user-provided and format is not constrained by libvirt.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `inbound` (Attributes) Configures QoS limits for outgoing traffic from the network, with child attributes controlling average rate and related parameters. (see [below for nested schema](#nestedatt--bandwidth--inbound))
+- `outbound` (Attributes) Configures QoS limits for outgoing traffic from the network, with child attributes controlling average rate and related parameters. (see [below for nested schema](#nestedatt--bandwidth--outbound))
 
 <a id="nestedatt--bandwidth--inbound"></a>
 ### Nested Schema for `bandwidth.inbound`
 
 Optional:
 
-- `average` (Number) Sets the average allowable rate of outbound data for the network, providing a general performance baseline.
-- `burst` (Number) Configures the maximum burst capacity of outbound data that can exceed the average rate temporarily.
-- `floor` (Number) Specifies the minimum guaranteed rate for outbound data traffic, ensuring a baseline level of performance.
-- `peak` (Number) Defines the upper limit for the peak rate of outbound data, controlling spikes in network usage.
+- `average` (Number) Sets the long-term average outbound bandwidth limit in kilobytes per second; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `burst` (Number) Sets the maximum instantaneous outbound bandwidth burst size in kilobytes per second that may temporarily exceed the average; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `floor` (Number) Sets a minimum guaranteed outbound bandwidth in kilobytes per second when supported by the backend; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `peak` (Number) Sets an upper cap on outbound bandwidth in kilobytes per second, typically higher than average but not exceeding burst; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
 
 
 <a id="nestedatt--bandwidth--outbound"></a>
@@ -71,10 +94,18 @@ Optional:
 
 Optional:
 
-- `average` (Number) Sets the average allowable rate of outbound data for the network, providing a general performance baseline.
-- `burst` (Number) Configures the maximum burst capacity of outbound data that can exceed the average rate temporarily.
-- `floor` (Number) Specifies the minimum guaranteed rate for outbound data traffic, ensuring a baseline level of performance.
-- `peak` (Number) Defines the upper limit for the peak rate of outbound data, controlling spikes in network usage.
+- `average` (Number) Sets the long-term average outbound bandwidth limit in kilobytes per second; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `burst` (Number) Sets the maximum instantaneous outbound bandwidth burst size in kilobytes per second that may temporarily exceed the average; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `floor` (Number) Sets a minimum guaranteed outbound bandwidth in kilobytes per second when supported by the backend; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
+- `peak` (Number) Sets an upper cap on outbound bandwidth in kilobytes per second, typically higher than average but not exceeding burst; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#quality-of-service>
 
 
 
@@ -83,11 +114,19 @@ Optional:
 
 Optional:
 
-- `delay` (String) Sets the delay for bridge network operations, affecting how quickly packets are processed.
-- `mac_table_manager` (String) Configures how MAC addresses are managed within the bridge, influencing how traffic is controlled.
+- `delay` (String) Sets the forwarding delay (in seconds) for the bridge, controlling how long ports stay in the listening/learning states when STP is enabled; value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `mac_table_manager` (String) Selects the MAC address table manager implementation for the bridge (e.g. "kernel" or "libvirt" when supported); value is a user-provided string constrained to backend-supported options.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 - `name` (String) Bridge name (generated by libvirt if not specified)
-- `stp` (String) Configures Spanning Tree Protocol (STP) for the bridge, controlling the avoidance of loops in the network.
-- `zone` (String) Sets the zone attribute for the bridge, categorizing it within defined networking scopes.
+- `stp` (String) Enables or disables Spanning Tree Protocol on the bridge; accepts the strings "on" or "off".
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `zone` (String) Sets the DNS zone name associated with the bridged network, used as the default domain for DNS records served by this network. The value is user-provided and should typically be a valid DNS domain name (e.g. "example.local").
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--dns"></a>
@@ -95,20 +134,37 @@ Optional:
 
 Optional:
 
-- `enable` (String) Sets whether DNS features are enabled for the network, allowing the network to resolve domain names.
-- `forward_plain_names` (String) Configures the option to forward plain names in DNS resolution, affecting how traffic is managed for unqualified names.
-- `forwarders` (Attributes List) Specifies the DNS forwarders for the network, indicating external servers that handle DNS queries. (see [below for nested schema](#nestedatt--dns--forwarders))
-- `host` (Attributes List) Defines the host settings for DNS within the virtual network, controlling how local hostnames are resolved. (see [below for nested schema](#nestedatt--dns--host))
-- `sr_vs` (Attributes List) Configures the SRV records for the DNS entries. (see [below for nested schema](#nestedatt--dns--sr_vs))
-- `tx_ts` (Attributes List) Configures TXT records for DNS entries. (see [below for nested schema](#nestedatt--dns--tx_ts))
+- `enable` (String) Controls whether the libvirt-managed DNS service for this network is enabled; accepts "yes" or "no". If omitted, libvirt’s default behavior applies.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `forward_plain_names` (String) Controls whether plain hostnames (without a domain suffix) are forwarded to upstream DNS servers; accepts "yes" or "no". If unset, libvirt uses its default for forwarding plain names.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `forwarders` (Attributes List) Defines one or more upstream DNS forwarders that this network’s DNS server queries when resolving names. Each block configures a single <forwarder> entry.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--dns--forwarders))
+- `host` (Attributes List) Defines a static DNS host entry mapping one IP address to one or more hostnames within this virtual network. Multiple host blocks may be used to configure several fixed name-to-address mappings.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--dns--host))
+- `sr_vs` (Attributes List) Configures DNS SRV records served by this network’s DNS, describing services available under specific domains. Each block represents a single SRV record.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--dns--sr_vs))
+- `tx_ts` (Attributes List) Configures DNS TXT records served by this network’s DNS, allowing arbitrary text data to be associated with names. Each block represents a single TXT record.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--dns--tx_ts))
 
 <a id="nestedatt--dns--forwarders"></a>
 ### Nested Schema for `dns.forwarders`
 
 Optional:
 
-- `addr` (String) Sets the address for each DNS forwarder, defining where to direct DNS queries.
-- `domain` (String) Configures the domain associated with each DNS forwarder, specifying the context for resolution.
+- `addr` (String) Sets the IP address of an upstream DNS forwarder. The value is user-provided and should be a valid IPv4 or IPv6 address (e.g. "8.8.8.8" or "2001:4860:4860::8888").
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `domain` (String) Restricts the forwarder to queries for a specific DNS domain suffix. The value is user-provided and should be a valid DNS domain (e.g. "example.com").
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `port` (Number)
 
 
 <a id="nestedatt--dns--host"></a>
@@ -116,18 +172,24 @@ Optional:
 
 Required:
 
-- `ip` (String) Sets the IP address of the host for DNS resolution.
+- `ip` (String) Sets the IP address for the static host mapping used by all associated hostnames. The value is required and must be a valid IPv4 or IPv6 address.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 Optional:
 
-- `hostnames` (Attributes List) Configures the hostname settings for DNS, specifying how hosts within the network are identified. (see [below for nested schema](#nestedatt--dns--host--hostnames))
+- `hostnames` (Attributes List) Lists one or more hostnames associated with a single static DNS host entry. Each block represents a single hostname record for the given IP.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--dns--host--hostnames))
 
 <a id="nestedatt--dns--host--hostnames"></a>
 ### Nested Schema for `dns.host.hostnames`
 
 Required:
 
-- `hostname` (String) Sets the value of each hostname in the DNS configuration, allowing for individual identification.
+- `hostname` (String) Sets a hostname to be mapped to the parent host’s IP address in DNS. The value is user-provided and should be a valid host label or FQDN (e.g. "web1" or "web1.example.local").
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 
@@ -136,13 +198,27 @@ Required:
 
 Optional:
 
-- `domain` (String) Defines the domain name used for the SRV record.
-- `port` (Number) Specifies the port number associated with the SRV record.
-- `priority` (Number) Sets the priority of the SRV record, influencing the selection order for clients.
-- `protocol` (String) Defines the protocol (e.g., TCP or UDP) used for the SRV record.
-- `service` (String) Specifies the service name associated with the SRV record.
-- `target` (String) Indicates the target host name to contact for the specified service.
-- `weight` (Number) Sets the weight for load balancing among SRV records.
+- `domain` (String) Sets the DNS domain in which the SRV record applies (the owner name’s domain part). The value is user-provided and should be a valid domain (e.g. "example.local").
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `port` (Number) Sets the TCP or UDP port number on which the advertised service listens. The value should be an integer between 1 and 65535 (e.g. 80 or 443).
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `priority` (Number) Sets the SRV record priority, used to order multiple records for the same service; lower values have higher priority. The value is an integer, typically non-negative (e.g. 0 or 10).
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `protocol` (String) Sets the transport protocol for the SRV record, typically "tcp" or "udp". The value is user-provided but should match the service’s actual protocol.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `service` (String) Sets the service name part of the SRV record, without the leading underscore (e.g. "http", "ldap"). The value is user-provided and should be a valid service identifier.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `target` (String) Sets the hostname of the server providing the advertised service, as returned in the SRV record. The value is user-provided and should be a resolvable hostname within or outside the virtual network.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `weight` (Number) Sets the SRV record weight used to distribute traffic among records of the same priority. The value is an integer, typically non-negative (e.g. 0 or 50).
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 <a id="nestedatt--dns--tx_ts"></a>
@@ -150,8 +226,28 @@ Optional:
 
 Required:
 
-- `name` (String) Specifies the name for the TXT record.
-- `value` (String) Sets the value associated with the TXT record.
+- `name` (String) Sets the DNS TXT record name advertised by the virtual network’s built‑in DNS server; the value is user‑provided (for example, a hostname or arbitrary label).
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `value` (String) Sets the DNS TXT record value string returned for the given TXT record name; the value is user‑provided and may contain any text permitted by DNS TXT records.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+
+
+
+<a id="nestedatt--dnsmasq_options"></a>
+### Nested Schema for `dnsmasq_options`
+
+Optional:
+
+- `option` (Attributes List) (see [below for nested schema](#nestedatt--dnsmasq_options--option))
+
+<a id="nestedatt--dnsmasq_options--option"></a>
+### Nested Schema for `dnsmasq_options.option`
+
+Required:
+
+- `value` (String)
 
 
 
@@ -160,8 +256,13 @@ Required:
 
 Optional:
 
-- `local_only` (String) Sets whether the domain is local only, preventing it from being accessible externally.
-- `name` (String) Specifies the name of the domain within the network configuration.
+- `local_only` (String) Controls whether the network domain is used only for local name resolution inside libvirt’s DNS (\"yes\" for local-only, \"no\" to allow external registration), with the value stored as a string flag.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `name` (String) Sets the DNS domain name associated with this virtual network (for example, \"virt.example.com\") that is appended to hostnames and exposed via DHCP/DNS.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `register` (String)
 
 
 <a id="nestedatt--forward"></a>
@@ -169,31 +270,51 @@ Optional:
 
 Optional:
 
-- `addresses` (Attributes List) Defines the addresses to which traffic should be forwarded. (see [below for nested schema](#nestedatt--forward--addresses))
-- `dev` (String) Sets the specific device for the forwarding configuration.
-- `driver` (Attributes) Configures the driver used for the network forwarding. (see [below for nested schema](#nestedatt--forward--driver))
-- `interfaces` (Attributes List) Defines the interfaces to be used for forwarding. (see [below for nested schema](#nestedatt--forward--interfaces))
-- `managed` (Boolean) Indicates whether the forwarding configuration is managed by libvirt.
-- `mode` (String) Configures the mode of operation for the network forwarding.
-- `nat` (Attributes) Enables or disables NAT (Network Address Translation) for the forwarding configuration. (see [below for nested schema](#nestedatt--forward--nat))
-- `pfs` (Attributes List) Configures per-packet forwarding service, enabling a fine-tuned forwarding operation. (see [below for nested schema](#nestedatt--forward--pfs))
+- `addresses` (Attributes List) Lists one or more forwarding endpoint addresses (typically physical devices or PCI addresses) used when the network is in a passthrough/hostdev style forward mode.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity> (see [below for nested schema](#nestedatt--forward--addresses))
+- `dev` (String) Specifies a single host network interface name (e.g. \"eth0\", \"br0\") that this virtual network forwards through; used by several forward modes such as \"route\", \"nat\", or \"bridge\".
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `driver` (Attributes) Configures driver-specific settings for the network forward, allowing selection or tuning of the underlying forwarding implementation. (see [below for nested schema](#nestedatt--forward--driver))
+- `interfaces` (Attributes List) Lists one or more host interfaces that participate in this network’s forwarding (for multi‑NIC or aggregated configurations).
+
+See: <https://libvirt.org/formatnetwork.html#connectivity> (see [below for nested schema](#nestedatt--forward--interfaces))
+- `managed` (Boolean) Controls whether libvirt manages the lifecycle of the underlying forwarding interfaces and devices, stored as a \"yes\"/\"no\" string but exposed as a boolean in Terraform.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `mode` (String) Sets the forwarding mode of the virtual network, with valid values including \"nat\", \"route\", \"bridge\", \"open\", \"vepa\", \"passthrough\", or \"private\" depending on the desired connectivity model.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `nat` (Attributes) Configures NAT-specific options for the network’s forward mode, including address and port ranges used for translation. (see [below for nested schema](#nestedatt--forward--nat))
+- `pfs` (Attributes List) Declares one or more physical forwarding interfaces (port forwarding devices) used by the network’s forward mode.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity> (see [below for nested schema](#nestedatt--forward--pfs))
 
 <a id="nestedatt--forward--addresses"></a>
 ### Nested Schema for `forward.addresses`
 
 Optional:
 
-- `pci` (Attributes) Configures forwarding for PCI addresses. (see [below for nested schema](#nestedatt--forward--addresses--pci))
+- `pci` (Attributes) Declares a PCI address used as a forwarding target, identifying a specific host PCI device through which the network is connected. (see [below for nested schema](#nestedatt--forward--addresses--pci))
 
 <a id="nestedatt--forward--addresses--pci"></a>
 ### Nested Schema for `forward.addresses.pci`
 
 Optional:
 
-- `bus` (Number) Specifies the bus number for the PCI forwarding address.
-- `domain` (Number) Sets the domain ID for the PCI forwarding address.
-- `function` (Number) Defines the function number for the PCI forwarding address.
-- `slot` (Number) Specifies the slot number for the PCI forwarding address.
+- `bus` (Number) Sets the PCI bus number (in hexadecimal) of the forwarding device; the value must match the host’s PCI topology (e.g. \"03\").
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `domain` (Number) Sets the PCI domain number (in hexadecimal, usually \"0000\") of the forwarding device; the value must match the host’s PCI topology.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `function` (Number) Sets the PCI function number (in hexadecimal, 0–7) of the forwarding device, completing the BDF identifier.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `slot` (Number) Sets the PCI slot number (in hexadecimal) of the forwarding device; together with domain, bus, and function it uniquely identifies the PCI device.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 
@@ -202,8 +323,12 @@ Optional:
 
 Optional:
 
-- `model` (String) Specifies the model of the forwarding driver.
-- `name` (String) Sets the name of the forwarding driver.
+- `model` (String) Sets the driver model used for forwarding (for example, a specific macvtap or SR‑IOV mode), with the exact string value being driver-specific and user‑provided.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `name` (String) Sets the forwarding driver backend name (e.g. a specific implementation used by the hypervisor), with the value being user‑provided.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--forward--interfaces"></a>
@@ -211,7 +336,9 @@ Optional:
 
 Optional:
 
-- `dev` (String) Specifies the device for the forwarding interface.
+- `dev` (String) Specifies the name of a host interface (e.g. \"eth1\") used as an individual forwarding endpoint within the virtual network.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--forward--nat"></a>
@@ -219,17 +346,27 @@ Optional:
 
 Optional:
 
-- `addresses` (Attributes List) Defines the addresses for NAT configuration. (see [below for nested schema](#nestedatt--forward--nat--addresses))
-- `ipv6` (String) Configures whether IPv6 is used for NAT in the forwarding settings.
-- `ports` (Attributes List) Defines the ports to be used in NAT configuration. (see [below for nested schema](#nestedatt--forward--nat--ports))
+- `addresses` (Attributes List) Sets one or more address ranges used as the external source addresses for NAT, each defined by a start and end IP.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity> (see [below for nested schema](#nestedatt--forward--nat--addresses))
+- `ipv6` (String) Controls whether this NAT configuration applies to IPv6 traffic; value is user-provided and typically "yes" or "no".
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `ports` (Attributes List) Sets one or more port ranges to be used for NAT translation, each defined by a start and end port.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity> (see [below for nested schema](#nestedatt--forward--nat--ports))
 
 <a id="nestedatt--forward--nat--addresses"></a>
 ### Nested Schema for `forward.nat.addresses`
 
 Required:
 
-- `end` (String) Sets the ending address for the NAT range.
-- `start` (String) Specifies the starting address for the NAT range.
+- `end` (String) Sets the last IP address in the NAT external address range; must be in the same family and >= the start address (e.g. "192.168.122.254").
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `start` (String) Sets the first IP address in the NAT external address range; must be a valid IPv4 or IPv6 address (e.g. "192.168.122.1").
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--forward--nat--ports"></a>
@@ -237,8 +374,12 @@ Required:
 
 Required:
 
-- `end` (Number) Sets the ending port number for the NAT port range.
-- `start` (Number) Specifies the starting port number for the NAT port range.
+- `end` (Number) Sets the last port number in the NAT port range; must be an integer between 1 and 65535 and >= the start port.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `start` (Number) Sets the first port number in the NAT port range; must be an integer between 1 and 65535 (e.g. 1024).
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 
@@ -247,7 +388,9 @@ Required:
 
 Required:
 
-- `dev` (String) Specifies the device to be used for per-packet forwarding service.
+- `dev` (String) Sets the name of the underlying physical network device to be used by this forwarding interface (e.g. "eth0").
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 
@@ -256,30 +399,50 @@ Required:
 
 Optional:
 
-- `address` (String) Sets the specific IP address for the associated configuration.
-- `dhcp` (Attributes) Enables and configures DHCP settings for the network. (see [below for nested schema](#nestedatt--ips--dhcp))
-- `family` (String) Determines the IP family (IPv4 or IPv6) for the network configuration.
-- `local_ptr` (String) Configures the local pointer for the IP address, used in DNS resolution.
-- `netmask` (String) Specifies the subnet mask for the IP address configuration.
-- `prefix` (Number) Sets the prefix length for CIDR notation in the network's IP configuration.
-- `tftp` (Attributes) Configures TFTP settings for the network. (see [below for nested schema](#nestedatt--ips--tftp))
+- `address` (String) Sets the IP address assigned to the network bridge for this family; must be a valid IPv4 or IPv6 address (e.g. "192.168.122.1").
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `dhcp` (Attributes) Enables and configures DHCP service for this IP configuration, including BOOTP and static host entries. (see [below for nested schema](#nestedatt--ips--dhcp))
+- `family` (String) Selects the IP address family for this address, typically `ipv4` or `ipv6`; if omitted, libvirt infers it from the address format.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `local_ptr` (String) Controls whether DNS PTR records for addresses in this subnet are generated only for this network (`yes`) or can be forwarded (`no`); value is `yes` or `no`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `netmask` (String) Sets the IPv4 netmask for this subnet; must be a dotted-quad such as `255.255.255.0` and is mutually exclusive with `prefix`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `prefix` (Number) Sets the CIDR prefix length for this subnet (commonly used for IPv6, e.g. `64`, but also valid for IPv4); mutually exclusive with `netmask`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `tftp` (Attributes) Enables optional TFTP service for this network IP and configures its parameters. (see [below for nested schema](#nestedatt--ips--tftp))
 
 <a id="nestedatt--ips--dhcp"></a>
 ### Nested Schema for `ips.dhcp`
 
 Optional:
 
-- `bootp` (Attributes List) Configures BOOTP settings for the DHCP configuration. (see [below for nested schema](#nestedatt--ips--dhcp--bootp))
-- `hosts` (Attributes List) Configures host entries for DHCP clients within the network. (see [below for nested schema](#nestedatt--ips--dhcp--hosts))
-- `ranges` (Attributes List) Represents the DHCP range for IP addresses to be allocated. (see [below for nested schema](#nestedatt--ips--dhcp--ranges))
+- `bootp` (Attributes List) Configures BOOTP options for this DHCP range, such as the boot file and TFTP server used by PXE/BOOTP clients.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--ips--dhcp--bootp))
+- `hosts` (Attributes List) Defines one or more static DHCP host entries that map specific clients to fixed IP and lease settings.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--ips--dhcp--hosts))
+- `ranges` (Attributes List) Configures one or more dynamic DHCP address ranges associated with this IP subnet.
+
+See: <https://libvirt.org/formatnetwork.html#addressing> (see [below for nested schema](#nestedatt--ips--dhcp--ranges))
 
 <a id="nestedatt--ips--dhcp--bootp"></a>
 ### Nested Schema for `ips.dhcp.bootp`
 
 Optional:
 
-- `file` (String) Specifies a file used for BOOTP configurations.
-- `server` (String) Sets the server address for the BOOTP configuration.
+- `file` (String) Sets the boot file name advertised via BOOTP/PXE (for example "pxelinux.0" or "bootx64.efi").
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `server` (String) Sets the IP address of the TFTP/boot server advertised via BOOTP; must be a valid IPv4 or IPv6 address.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 <a id="nestedatt--ips--dhcp--hosts"></a>
@@ -287,25 +450,34 @@ Optional:
 
 Optional:
 
-- `ip` (String) Sets the IP address for a DHCP host entry.
-- `lease` (Attributes) Configures lease settings for DHCP host entries. (see [below for nested schema](#nestedatt--ips--dhcp--hosts--lease))
-- `mac` (String) Specifies the MAC address of the DHCP host.
-- `name` (String) Defines the name for the DHCP host entry.
+- `id` (String) Represents the client identifier or DUID for a static DHCP host entry; when omitted it is computed from other host attributes.
 
-Read-Only:
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `ip` (String) Sets the fixed IP address that the DHCP server always assigns to this host; must be within the network’s address range.
 
-- `id` (String) Specifies the unique identifier for a DHCP host entry.
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `lease` (Attributes) Configures the lease parameters for this static DHCP host entry, such as expiry; the structure and values are user-provided. (see [below for nested schema](#nestedatt--ips--dhcp--hosts--lease))
+- `mac` (String) Sets the MAC address for a static DHCP host entry; must be a valid MAC such as `52:54:00:12:34:56`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `name` (String) Sets the hostname to be handed out via DHCP for this static host entry; the value is user-provided.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 <a id="nestedatt--ips--dhcp--hosts--lease"></a>
 ### Nested Schema for `ips.dhcp.hosts.lease`
 
 Required:
 
-- `expiry` (Number) Configures the expiration time of the DHCP lease for a host.
+- `expiry` (Number) Sets the DHCP lease time for a static host entry, as a numeric duration value whose interpretation depends on `unit` (for example, `3600` when `unit` is `seconds`).
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 Optional:
 
-- `unit` (String) Sets the unit of time for the lease expiry, such as seconds or minutes.
+- `unit` (String) Sets the time unit used for the host DHCP lease `expiry`, with valid values `seconds`, `minutes`, or `hours`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 
@@ -314,20 +486,28 @@ Optional:
 
 Optional:
 
-- `end` (String) Sets the end IP address of the DHCP allocation range.
-- `lease` (Attributes) Configures lease settings for DHCP host entries. (see [below for nested schema](#nestedatt--ips--dhcp--ranges--lease))
-- `start` (String) Sets the start IP address of the DHCP allocation range.
+- `end` (String) Sets the end address (inclusive) of a DHCP range; must be an IP in the same subnet as the parent `ip`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
+- `lease` (Attributes) Configures the lease parameters for this static DHCP host entry, such as expiry; the structure and values are user-provided. (see [below for nested schema](#nestedatt--ips--dhcp--ranges--lease))
+- `start` (String) Sets the starting address of a DHCP range; must be an IP in the same subnet as the parent `ip`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 <a id="nestedatt--ips--dhcp--ranges--lease"></a>
 ### Nested Schema for `ips.dhcp.ranges.lease`
 
 Required:
 
-- `expiry` (Number) Configures the expiration time of the DHCP lease for a host.
+- `expiry` (Number) Sets the DHCP lease time for a static host entry, as a numeric duration value whose interpretation depends on `unit` (for example, `3600` when `unit` is `seconds`).
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 Optional:
 
-- `unit` (String) Sets the unit of time for the lease expiry, such as seconds or minutes.
+- `unit` (String) Sets the time unit used for the host DHCP lease `expiry`, with valid values `seconds`, `minutes`, or `hours`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 
@@ -337,7 +517,9 @@ Optional:
 
 Optional:
 
-- `root` (String) Defines the root directory for TFTP services provided by the network.
+- `root` (String) Sets the filesystem directory that TFTP will expose as its root for this network IP; value is a host path such as `/var/lib/tftpboot`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 
@@ -346,7 +528,9 @@ Optional:
 
 Optional:
 
-- `address` (String) Specifies the actual MAC address associated with the network.
+- `address` (String) Sets the MAC address of the bridge associated with this virtual network; must be a valid MAC such as `52:54:00:ab:cd:ef`.
+
+See: <https://libvirt.org/formatnetwork.html#addressing>
 
 
 <a id="nestedatt--metadata"></a>
@@ -354,7 +538,9 @@ Optional:
 
 Required:
 
-- `xml` (String) Configures XML-based metadata for the network.
+- `xml` (String) Sets arbitrary user-defined XML metadata attached to the network; libvirt stores it verbatim and does not interpret its contents.
+
+See: <https://libvirt.org/formatnetwork.html#general-metadata>
 
 
 <a id="nestedatt--mtu"></a>
@@ -362,7 +548,9 @@ Required:
 
 Required:
 
-- `size` (Number) Defines the specific size of the MTU for network communication.
+- `size` (Number) Sets the MTU size (non-negative integer, in bytes) for the network’s bridge or interface, e.g. 1500 or 9000.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--port_groups"></a>
@@ -370,41 +558,59 @@ Required:
 
 Optional:
 
-- `default` (String) Indicates the default status of the port group.
-- `name` (String) Sets the name for the specified port group within the network.
-- `trust_guest_rx_filters` (String) Controls whether to trust incoming packets based on guest-defined filters.
-- `virtual_port` (Attributes) Configures the virtual port associated with a port group. (see [below for nested schema](#nestedatt--port_groups--virtual_port))
-- `vlan` (Attributes) Defines VLAN settings for the port group in the network configuration. (see [below for nested schema](#nestedatt--port_groups--vlan))
+- `default` (String) Marks this port group as the default when guests do not explicitly select a port group; value is a yes/no style flag (typically "yes" or "no").
+
+See: <https://libvirt.org/formatnetwork.html#portgroups>
+- `name` (String) Sets the name of the port group, used by guest interfaces to select this group by reference; value is user-provided and must be unique within the network.
+
+See: <https://libvirt.org/formatnetwork.html#portgroups>
+- `trust_guest_rx_filters` (String) Controls whether the network trusts receive-filter programming from guests attached via this port group; value is a yes/no style flag ("yes" to trust, "no" to ignore).
+
+See: <https://libvirt.org/formatnetwork.html#portgroups>
+- `virtual_port` (Attributes) Configures virtual port profile information for this port group, enabling integration with external network switching or SDN systems. (see [below for nested schema](#nestedatt--port_groups--virtual_port))
+- `vlan` (Attributes) Configures VLAN tagging behavior for this portgroup, allowing one or more VLAN tags to be applied to guest connections when the underlying network supports VLAN offload. (see [below for nested schema](#nestedatt--port_groups--vlan))
 
 <a id="nestedatt--port_groups--virtual_port"></a>
 ### Nested Schema for `port_groups.virtual_port`
 
 Optional:
 
-- `params` (Attributes) Defines parameters for the virtual port in the port group. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params))
+- `params` (Attributes) Provides backend-specific virtual port profile parameters for this port group, with one child element per backend type (e.g. Any, MidoNet, OpenVSwitch). (see [below for nested schema](#nestedatt--port_groups--virtual_port--params))
 
 <a id="nestedatt--port_groups--virtual_port--params"></a>
 ### Nested Schema for `port_groups.virtual_port.params`
 
 Optional:
 
-- `any` (Attributes) Specifies any parameters applicable to the virtual port configuration. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--any))
-- `mido_net` (Attributes) Configures parameters for MidoNet-related virtual ports. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--mido_net))
-- `open_v_switch` (Attributes) Defines parameters for Open vSwitch-related virtual ports. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--open_v_switch))
-- `vepa8021qbg` (Attributes) Configures parameters for VEPA 802.1Qbg-related virtual ports. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--vepa8021qbg))
-- `vn_tag8011qbh` (Attributes) Configures parameters for VNTag 8011QBH-related virtual ports. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--vn_tag8011qbh))
+- `any` (Attributes) Configures a generic (IEEE 802.1Qbg-style) port profile, using opaque identifiers understood by an external network manager. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--any))
+- `mido_net` (Attributes) Configures MidoNet-specific virtual port parameters for this port group, enabling integration with a MidoNet SDN controller. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--mido_net))
+- `open_v_switch` (Attributes) Configures Open vSwitch-specific virtual port parameters for this port group, enabling OVS-aware port profiling; all values are user-provided and interpreted by OVS tooling. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--open_v_switch))
+- `vepa8021qbg` (Attributes) Enables configuration of IEEE 802.1Qbg VEPA virtual port profile parameters for this portgroup, allowing association with an external Edge Virtual Bridging (EVB) manager. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--vepa8021qbg))
+- `vn_tag8011qbh` (Attributes) Enables configuration of IEEE 802.1Qbh VN-Tag virtual port profile parameters for this portgroup, used with hardware that supports Cisco VN-Tag or similar tagging. (see [below for nested schema](#nestedatt--port_groups--virtual_port--params--vn_tag8011qbh))
 
 <a id="nestedatt--port_groups--virtual_port--params--any"></a>
 ### Nested Schema for `port_groups.virtual_port.params.any`
 
 Optional:
 
-- `instance_id` (String) Sets the instance ID for the virtual port parameter.
-- `interface_id` (String) Defines the interface ID for the virtual port parameter.
-- `manager_id` (Number) Configures the manager ID associated with the virtual port parameter.
-- `profile_id` (String) Specifies the profile ID for the virtual port parameter.
-- `type_id` (Number) Sets the type ID for the virtual port parameter.
-- `type_id_version` (Number) Indicates the version of the type ID for the virtual port parameter.
+- `instance_id` (String) Sets the instance identifier for the generic port profile, typically a UUID string unique per attached interface instance.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `interface_id` (String) Sets the interface identifier for the generic port profile, usually a stable ID used by the external switch to identify the virtual NIC.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `manager_id` (Number) Sets the manager identifier for the generic port profile, typically a numeric or string ID identifying the external network management system.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `profile_id` (String) Sets the profile identifier for the generic port profile, referencing a logical port profile defined in the external network manager.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `type_id` (Number) Sets the type identifier for the generic port profile, defining the semantic type of the profile as expected by the external switch; value is user-provided.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `type_id_version` (Number) Sets the version of the type identifier for the generic port profile, allowing the external manager to distinguish revisions; value is user-provided.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--port_groups--virtual_port--params--mido_net"></a>
@@ -412,7 +618,9 @@ Optional:
 
 Optional:
 
-- `interface_id` (String) Specifies the interface ID for MidoNet virtual port parameters.
+- `interface_id` (String) Sets the MidoNet interface identifier, typically a UUID or opaque string that MidoNet uses to match the guest interface to a virtual port.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--port_groups--virtual_port--params--open_v_switch"></a>
@@ -420,8 +628,12 @@ Optional:
 
 Optional:
 
-- `interface_id` (String) Sets the interface ID for Open vSwitch virtual port parameters.
-- `profile_id` (String) Specifies the profile ID for Open vSwitch virtual port parameters.
+- `interface_id` (String) Sets the Open vSwitch interface identifier (interfaceid) for ports in this portgroup; value is user-provided and typically matches the UUID or name expected by the OVS integration on the host.
+
+See: <https://libvirt.org/formatdomain.html#virtual-network>
+- `profile_id` (String) Sets the Open vSwitch profile identifier (profileid) for ports in this portgroup; value is user-provided and used by OVS or higher-level controllers to apply a specific port profile.
+
+See: <https://libvirt.org/formatdomain.html#virtual-network>
 
 
 <a id="nestedatt--port_groups--virtual_port--params--vepa8021qbg"></a>
@@ -429,10 +641,18 @@ Optional:
 
 Optional:
 
-- `instance_id` (String) Sets the instance ID for VEPA 802.1Qbg virtual port parameters.
-- `manager_id` (Number) Configures the manager ID associated with VEPA 802.1Qbg parameters.
-- `type_id` (Number) Specifies the type ID for VEPA 802.1Qbg virtual port parameters.
-- `type_id_version` (Number) Indicates the version of the type ID for VEPA 802.1Qbg parameters.
+- `instance_id` (String) Sets the 802.1Qbg VEPA instance identifier (instanceid) for this port profile; value is user-provided and usually a unique identifier (often UUID-like) assigned by the EVB manager.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
+- `manager_id` (Number) Sets the 802.1Qbg VEPA manager identifier (managerid) that identifies the external EVB manager controlling this profile; value is user-provided numeric or string ID.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
+- `type_id` (Number) Sets the 802.1Qbg VEPA type identifier (typeid) indicating what kind of profile is referenced; value is user-provided and must match the EVB manager’s expectations.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
+- `type_id_version` (Number) Sets the 802.1Qbg VEPA type identifier version (typeidversion) for this profile; value is user-provided and typically a small integer version understood by the EVB manager.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
 
 
 <a id="nestedatt--port_groups--virtual_port--params--vn_tag8011qbh"></a>
@@ -440,7 +660,9 @@ Optional:
 
 Optional:
 
-- `profile_id` (String) Specifies the profile ID for VNTag 8011QBH virtual port parameters.
+- `profile_id` (String) Sets the 802.1Qbh VN-Tag profile identifier (profileid) for this portgroup; value is user-provided and should match the profile configured on the VN-Tag–aware switch.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
 
 
 
@@ -450,19 +672,27 @@ Optional:
 
 Optional:
 
-- `tags` (Attributes List) Configures a VLAN tag group for the specified network port group. (see [below for nested schema](#nestedatt--port_groups--vlan--tags))
-- `trunk` (String) Controls whether the VLAN tag allows trunking for the network port group.
+- `tags` (Attributes List) Defines one or more VLAN tag entries for this portgroup; each tag specifies a VLAN ID, and optionally native-mode behavior, applied to guest traffic.
+
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only> (see [below for nested schema](#nestedatt--port_groups--vlan--tags))
+- `trunk` (String) Controls whether this portgroup’s VLAN configuration operates in trunk mode, allowing multiple VLAN tags; value is a yes/no string flag, where "yes" enables trunk mode.
+
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only>
 
 <a id="nestedatt--port_groups--vlan--tags"></a>
 ### Nested Schema for `port_groups.vlan.tags`
 
+Required:
+
+- `id` (Number) Sets the VLAN ID associated with this tag; value is user-provided and corresponds to the 802.1Q VLAN identifier used for this network or portgroup.
+
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only>
+
 Optional:
 
-- `native_mode` (String) Indicates whether the VLAN tag operates in native mode for the port group.
+- `native_mode` (String) Sets whether this VLAN tag is treated as native on the trunk for this portgroup; valid values are user-provided strings such as "tagged" or "untagged" as supported by libvirt/qemu.
 
-Read-Only:
-
-- `id` (Number) Sets the identifier for the VLAN tag within the port group.
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only>
 
 
 
@@ -472,7 +702,9 @@ Read-Only:
 
 Optional:
 
-- `isolated` (String) Specifies whether the network port is isolated, preventing traffic flow from other ports.
+- `isolated` (String) Controls whether each guest port on this network is isolated from all other guest ports on the same network; valid values are "yes" or "no" (default is "no" when omitted).
+
+See: <https://libvirt.org/formatnetwork.html#isolating-ports-from-one-another>
 
 
 <a id="nestedatt--routes"></a>
@@ -480,12 +712,24 @@ Optional:
 
 Optional:
 
-- `address` (String) Sets the address for the static route in the network configuration.
-- `family` (String) Defines the address family (IPv4 or IPv6) to be used for the static route.
-- `gateway` (String) Specifies the gateway address to use for the static route.
-- `metric` (String) Sets the metric value for the static route, influencing route selection.
-- `netmask` (String) Configures the netmask for the static route address.
-- `prefix` (Number) Defines the prefix length for the static route, particularly for IPv6 addresses.
+- `address` (String) Sets the destination network address (in IPv4 or IPv6 form) for this static route; value is user-provided and should match the route’s prefix (e.g. "192.168.2.0/24" or "2001:db8::/64").
+
+See: <https://libvirt.org/formatnetwork.html#static-routes>
+- `family` (String) Specifies the address family for this static route; valid values are "ipv4" or "ipv6".
+
+See: <https://libvirt.org/formatnetwork.html#static-routes>
+- `gateway` (String) Sets the next-hop gateway IP address for this static route, pointing to a guest-accessible router; value is user-provided and must be in the family specified by family.
+
+See: <https://libvirt.org/formatnetwork.html#static-routes>
+- `metric` (String) Sets the routing metric for this static route; lower values have higher priority, and the value is a user-provided non-negative integer.
+
+See: <https://libvirt.org/formatnetwork.html#static-routes>
+- `netmask` (String) Sets the IPv4 netmask for the destination of this static route as a dotted-quad string (for example, "255.255.255.0"); use this instead of prefix for netmask-based routes.
+
+See: <https://libvirt.org/formatnetwork.html#static-routes>
+- `prefix` (Number) Sets the CIDR prefix length for the destination of this static route as a user-provided integer between 0 and 128 (depending on IPv4/IPv6); use this instead of netmask for prefix-based routes.
+
+See: <https://libvirt.org/formatnetwork.html#static-routes>
 
 
 <a id="nestedatt--virtual_port"></a>
@@ -493,30 +737,42 @@ Optional:
 
 Optional:
 
-- `params` (Attributes) Defines parameters for the virtual port in the port group. (see [below for nested schema](#nestedatt--virtual_port--params))
+- `params` (Attributes) Provides backend-specific virtual port profile parameters for this port group, with one child element per backend type (e.g. Any, MidoNet, OpenVSwitch). (see [below for nested schema](#nestedatt--virtual_port--params))
 
 <a id="nestedatt--virtual_port--params"></a>
 ### Nested Schema for `virtual_port.params`
 
 Optional:
 
-- `any` (Attributes) Specifies any parameters applicable to the virtual port configuration. (see [below for nested schema](#nestedatt--virtual_port--params--any))
-- `mido_net` (Attributes) Configures parameters for MidoNet-related virtual ports. (see [below for nested schema](#nestedatt--virtual_port--params--mido_net))
-- `open_v_switch` (Attributes) Defines parameters for Open vSwitch-related virtual ports. (see [below for nested schema](#nestedatt--virtual_port--params--open_v_switch))
-- `vepa8021qbg` (Attributes) Configures parameters for VEPA 802.1Qbg-related virtual ports. (see [below for nested schema](#nestedatt--virtual_port--params--vepa8021qbg))
-- `vn_tag8011qbh` (Attributes) Configures parameters for VNTag 8011QBH-related virtual ports. (see [below for nested schema](#nestedatt--virtual_port--params--vn_tag8011qbh))
+- `any` (Attributes) Configures a generic (IEEE 802.1Qbg-style) port profile, using opaque identifiers understood by an external network manager. (see [below for nested schema](#nestedatt--virtual_port--params--any))
+- `mido_net` (Attributes) Configures MidoNet-specific virtual port parameters for this port group, enabling integration with a MidoNet SDN controller. (see [below for nested schema](#nestedatt--virtual_port--params--mido_net))
+- `open_v_switch` (Attributes) Configures Open vSwitch-specific virtual port parameters for this port group, enabling OVS-aware port profiling; all values are user-provided and interpreted by OVS tooling. (see [below for nested schema](#nestedatt--virtual_port--params--open_v_switch))
+- `vepa8021qbg` (Attributes) Enables configuration of IEEE 802.1Qbg VEPA virtual port profile parameters for this portgroup, allowing association with an external Edge Virtual Bridging (EVB) manager. (see [below for nested schema](#nestedatt--virtual_port--params--vepa8021qbg))
+- `vn_tag8011qbh` (Attributes) Enables configuration of IEEE 802.1Qbh VN-Tag virtual port profile parameters for this portgroup, used with hardware that supports Cisco VN-Tag or similar tagging. (see [below for nested schema](#nestedatt--virtual_port--params--vn_tag8011qbh))
 
 <a id="nestedatt--virtual_port--params--any"></a>
 ### Nested Schema for `virtual_port.params.any`
 
 Optional:
 
-- `instance_id` (String) Sets the instance ID for the virtual port parameter.
-- `interface_id` (String) Defines the interface ID for the virtual port parameter.
-- `manager_id` (Number) Configures the manager ID associated with the virtual port parameter.
-- `profile_id` (String) Specifies the profile ID for the virtual port parameter.
-- `type_id` (Number) Sets the type ID for the virtual port parameter.
-- `type_id_version` (Number) Indicates the version of the type ID for the virtual port parameter.
+- `instance_id` (String) Sets the instance identifier for the generic port profile, typically a UUID string unique per attached interface instance.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `interface_id` (String) Sets the interface identifier for the generic port profile, usually a stable ID used by the external switch to identify the virtual NIC.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `manager_id` (Number) Sets the manager identifier for the generic port profile, typically a numeric or string ID identifying the external network management system.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `profile_id` (String) Sets the profile identifier for the generic port profile, referencing a logical port profile defined in the external network manager.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `type_id` (Number) Sets the type identifier for the generic port profile, defining the semantic type of the profile as expected by the external switch; value is user-provided.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
+- `type_id_version` (Number) Sets the version of the type identifier for the generic port profile, allowing the external manager to distinguish revisions; value is user-provided.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--virtual_port--params--mido_net"></a>
@@ -524,7 +780,9 @@ Optional:
 
 Optional:
 
-- `interface_id` (String) Specifies the interface ID for MidoNet virtual port parameters.
+- `interface_id` (String) Sets the MidoNet interface identifier, typically a UUID or opaque string that MidoNet uses to match the guest interface to a virtual port.
+
+See: <https://libvirt.org/formatnetwork.html#connectivity>
 
 
 <a id="nestedatt--virtual_port--params--open_v_switch"></a>
@@ -532,8 +790,12 @@ Optional:
 
 Optional:
 
-- `interface_id` (String) Sets the interface ID for Open vSwitch virtual port parameters.
-- `profile_id` (String) Specifies the profile ID for Open vSwitch virtual port parameters.
+- `interface_id` (String) Sets the Open vSwitch interface identifier (interfaceid) for ports in this portgroup; value is user-provided and typically matches the UUID or name expected by the OVS integration on the host.
+
+See: <https://libvirt.org/formatdomain.html#virtual-network>
+- `profile_id` (String) Sets the Open vSwitch profile identifier (profileid) for ports in this portgroup; value is user-provided and used by OVS or higher-level controllers to apply a specific port profile.
+
+See: <https://libvirt.org/formatdomain.html#virtual-network>
 
 
 <a id="nestedatt--virtual_port--params--vepa8021qbg"></a>
@@ -541,10 +803,18 @@ Optional:
 
 Optional:
 
-- `instance_id` (String) Sets the instance ID for VEPA 802.1Qbg virtual port parameters.
-- `manager_id` (Number) Configures the manager ID associated with VEPA 802.1Qbg parameters.
-- `type_id` (Number) Specifies the type ID for VEPA 802.1Qbg virtual port parameters.
-- `type_id_version` (Number) Indicates the version of the type ID for VEPA 802.1Qbg parameters.
+- `instance_id` (String) Sets the 802.1Qbg VEPA instance identifier (instanceid) for this port profile; value is user-provided and usually a unique identifier (often UUID-like) assigned by the EVB manager.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
+- `manager_id` (Number) Sets the 802.1Qbg VEPA manager identifier (managerid) that identifies the external EVB manager controlling this profile; value is user-provided numeric or string ID.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
+- `type_id` (Number) Sets the 802.1Qbg VEPA type identifier (typeid) indicating what kind of profile is referenced; value is user-provided and must match the EVB manager’s expectations.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
+- `type_id_version` (Number) Sets the 802.1Qbg VEPA type identifier version (typeidversion) for this profile; value is user-provided and typically a small integer version understood by the EVB manager.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
 
 
 <a id="nestedatt--virtual_port--params--vn_tag8011qbh"></a>
@@ -552,7 +822,9 @@ Optional:
 
 Optional:
 
-- `profile_id` (String) Specifies the profile ID for VNTag 8011QBH virtual port parameters.
+- `profile_id` (String) Sets the 802.1Qbh VN-Tag profile identifier (profileid) for this portgroup; value is user-provided and should match the profile configured on the VN-Tag–aware switch.
+
+See: <https://libvirt.org/formatdomain.html#direct-attachment-to-physical-interface>
 
 
 
@@ -562,16 +834,24 @@ Optional:
 
 Optional:
 
-- `tags` (Attributes List) Configures a VLAN tag group for the specified network port group. (see [below for nested schema](#nestedatt--vlan--tags))
-- `trunk` (String) Controls whether the VLAN tag allows trunking for the network port group.
+- `tags` (Attributes List) Defines one or more VLAN tag entries for this portgroup; each tag specifies a VLAN ID, and optionally native-mode behavior, applied to guest traffic.
+
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only> (see [below for nested schema](#nestedatt--vlan--tags))
+- `trunk` (String) Controls whether this portgroup’s VLAN configuration operates in trunk mode, allowing multiple VLAN tags; value is a yes/no string flag, where "yes" enables trunk mode.
+
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only>
 
 <a id="nestedatt--vlan--tags"></a>
 ### Nested Schema for `vlan.tags`
 
+Required:
+
+- `id` (Number) Sets the VLAN ID associated with this tag; value is user-provided and corresponds to the 802.1Q VLAN identifier used for this network or portgroup.
+
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only>
+
 Optional:
 
-- `native_mode` (String) Indicates whether the VLAN tag operates in native mode for the port group.
+- `native_mode` (String) Sets whether this VLAN tag is treated as native on the trunk for this portgroup; valid values are user-provided strings such as "tagged" or "untagged" as supported by libvirt/qemu.
 
-Read-Only:
-
-- `id` (Number) Sets the identifier for the VLAN tag within the port group.
+See: <https://libvirt.org/formatnetwork.html#setting-vlan-tag-on-supported-network-types-only>
