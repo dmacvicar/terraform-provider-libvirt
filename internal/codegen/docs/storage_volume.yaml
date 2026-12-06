@@ -86,6 +86,15 @@ entries:
   - path: storage_volume.target.features
     description: Configures per-volume feature flags for the target format (such as qcow2 features); contents are user-provided according to the image format.
     reference: https://libvirt.org/formatstorage.html#storage-volume-target-elements
+  - path: storage_volume.target.features.extended_l2
+    description: Enables subcluster allocation for qcow2 images, which splits clusters into 32 subclusters and decreases the size of the L2 cache needed; increasing `cluster_size` is recommended.
+    reference: https://libvirt.org/formatstorage.html#storage-volume-target-elements
+  - path: storage_volume.target.features.lazy_refcounts
+    description: Allows delayed reference counter updates for qcow2 images.
+    reference: https://libvirt.org/formatstorage.html#storage-volume-target-elements
+  - path: storage_volume.target.no_cow
+    description: Turns off copy-on-write for the newly created volume. So far this is only valid for a file image on a btrfs file system.
+    reference: https://libvirt.org/formatstorage.html#storage-volume-target-elements
   - path: storage_volume.target.format.type
     description: Sets the volume image format type (for example "raw", "qcow2", "vmdk"); value must be a format supported by the storage backend.
     reference: https://libvirt.org/formatstorage.html#storage-volume-target-elements

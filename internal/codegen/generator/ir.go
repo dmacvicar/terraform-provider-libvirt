@@ -152,6 +152,10 @@ type FieldIR struct {
 	// IsPresenceBoolean indicates this boolean field represents presence/absence of empty struct
 	IsPresenceBoolean bool
 
+	// IsAnonymousPresence is set when the presence element is an anonymous
+	// empty struct (*struct{}), which has no named type to construct.
+	IsAnonymousPresence bool
+
 	// IsFlattenedValue indicates this is the value part of a flattened chardata+attrs pattern
 	IsFlattenedValue bool
 
