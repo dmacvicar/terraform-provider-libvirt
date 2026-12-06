@@ -174,6 +174,7 @@ Optional:
 - `encryption` (Attributes) Configures the encryption settings for the storage volume. (see [below for nested schema](#nestedatt--target--encryption))
 - `features` (Attributes List) Enables specific features for the storage volume target. (see [below for nested schema](#nestedatt--target--features))
 - `format` (Attributes) Sets the format type for the backing store of the storage volume. (see [below for nested schema](#nestedatt--target--format))
+- `no_cow` (Boolean) Turns off copy-on-write for the newly created volume. So far this is only valid for a file image on a btrfs file system.
 - `permissions` (Attributes) Configures the permissions for the backing store of the storage volume. (see [below for nested schema](#nestedatt--target--permissions))
 - `timestamps` (Attributes) Records the timestamp information for the storage volume target. (see [below for nested schema](#nestedatt--target--timestamps))
 
@@ -229,6 +230,11 @@ Read-Only:
 
 <a id="nestedatt--target--features"></a>
 ### Nested Schema for `target.features`
+
+Optional:
+
+- `extended_l2` (Boolean) Enables subcluster allocation for qcow2 images, which splits clusters into 32 subclusters and decreases the size of the L2 cache needed; increasing `cluster_size` is recommended.
+- `lazy_refcounts` (Boolean) Allows delayed reference counter updates for qcow2 images.
 
 
 <a id="nestedatt--target--format"></a>

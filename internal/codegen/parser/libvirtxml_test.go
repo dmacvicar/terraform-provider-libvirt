@@ -71,6 +71,51 @@ func TestReflectStruct_HypervisorNamespaceFields(t *testing.T) {
 	}
 }
 
+// *struct{} fields such as StorageVolumeTargetFeature.ExtendedL2 are presence-only
+// elements. They were skipped as anonymous structs, which left
+// libvirt_volume.target.features without any attribute.
+func TestReflectStruct_AnonymousEmptyStructIsPresenceBoolean(t *testing.T) {
+	reflector := NewLibvirtXMLReflector()
+
+	ir, err := reflector.ReflectStruct(reflect.TypeOf(libvirtxml.StorageVolumeTargetFeature{}))
+	if err != nil {
+		t.Fatalf("ReflectStruct() error = %v", err)
+	}
+
+	for _, tfName := range []string{"lazy_refcounts", "extended_l2"} {
+		var found bool
+		for _, field := range ir.Fields {
+			if field.TFName != tfName {
+				continue
+			}
+			found = true
+			if field.TFType != "types.Bool" || !field.IsPresenceBoolean || !field.IsAnonymousPresence {
+				t.Fatalf("field %q = %+v, want a presence boolean", tfName, field)
+			}
+			if !field.IsOptional {
+				t.Fatalf("field %q must be optional", tfName)
+			}
+		}
+		if !found {
+			t.Fatalf("expected field %q to be reflected, got %d fields", tfName, len(ir.Fields))
+		}
+	}
+
+	target, err := reflector.ReflectStruct(reflect.TypeOf(libvirtxml.StorageVolumeTarget{}))
+	if err != nil {
+		t.Fatalf("ReflectStruct() error = %v", err)
+	}
+	var hasNoCOW bool
+	for _, field := range target.Fields {
+		if field.TFName == "no_cow" || field.TFName == "nocow" {
+			hasNoCOW = field.IsPresenceBoolean
+		}
+	}
+	if !hasNoCOW {
+		t.Fatal("expected StorageVolumeTarget.NoCOW to be reflected as a presence boolean")
+	}
+}
+
 type generatorFieldView struct {
 	GoName  string
 	XMLName string

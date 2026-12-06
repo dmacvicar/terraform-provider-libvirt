@@ -820,7 +820,11 @@ func {{ .Name }}ToXML(ctx context.Context, model *{{ .Name }}Model) (*libvirtxml
 	{{- if .IsPresenceBoolean }}
 	// Boolean-to-presence: create empty struct if true
 	if !model.{{ .GoName }}.IsNull() && model.{{ .GoName }}.ValueBool() {
+		{{- if .IsAnonymousPresence }}
+		xml.{{ .GoName }} = &struct{}{}
+		{{- else }}
 		xml.{{ .GoName }} = &libvirtxml.{{ .NestedStruct.Name }}{}
+		{{- end }}
 	}
 	{{- else }}
 	if !model.{{ .GoName }}.IsNull() {

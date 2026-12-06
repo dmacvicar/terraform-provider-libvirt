@@ -1051,3 +1051,54 @@ func TestStorageVolumeToXMLAllocationSemantics(t *testing.T) {
 		})
 	}
 }
+
+// libvirtxml models some volume target elements as *struct{}: the element is
+// present or absent. They must round-trip as booleans instead of being dropped.
+func TestStorageVolumeTargetFeatureRoundtrip(t *testing.T) {
+	ctx := context.Background()
+
+	model := &StorageVolumeTargetFeatureModel{
+		LazyRefcounts: types.BoolNull(),
+		ExtendedL2:    types.BoolValue(true),
+	}
+
+	xml, err := StorageVolumeTargetFeatureToXML(ctx, model)
+	if err != nil {
+		t.Fatalf("StorageVolumeTargetFeatureToXML failed: %v", err)
+	}
+	if xml.ExtendedL2 == nil {
+		t.Fatal("extended_l2 = true must set the extended_l2 element")
+	}
+	if xml.LazyRefcounts != nil {
+		t.Fatal("an unset lazy_refcounts must not set the lazy_refcounts element")
+	}
+
+	back, err := StorageVolumeTargetFeatureFromXML(ctx, xml, nil)
+	if err != nil {
+		t.Fatalf("StorageVolumeTargetFeatureFromXML failed: %v", err)
+	}
+	if !back.ExtendedL2.ValueBool() {
+		t.Fatalf("extended_l2 = %v after the roundtrip, want true", back.ExtendedL2)
+	}
+	if back.LazyRefcounts.ValueBool() {
+		t.Fatalf("lazy_refcounts = %v after the roundtrip, want false", back.LazyRefcounts)
+	}
+}
+
+func TestStorageVolumeTargetNoCOWRoundtrip(t *testing.T) {
+	ctx := context.Background()
+
+	xml, err := StorageVolumeTargetToXML(ctx, &StorageVolumeTargetModel{
+		NoCOW:       types.BoolValue(true),
+		Features:    types.ListNull(types.ObjectType{AttrTypes: StorageVolumeTargetFeatureAttributeTypes()}),
+		Path:        types.StringNull(),
+		Compat:      types.StringNull(),
+		ClusterSize: types.Int64Null(),
+	})
+	if err != nil {
+		t.Fatalf("StorageVolumeTargetToXML failed: %v", err)
+	}
+	if xml.NoCOW == nil {
+		t.Fatal("no_cow = true must set the nocow element")
+	}
+}

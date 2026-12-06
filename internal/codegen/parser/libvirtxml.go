@@ -279,43 +279,49 @@ func (r *LibvirtXMLReflector) analyzeField(structName string, field reflect.Stru
 		}
 	} else if fieldType.Kind() == reflect.Struct {
 		// Handle nested structs
-		// Skip anonymous structs (no name)
 		if fieldType.Name() == "" {
-			// Skip this field - anonymous structs not supported
-			return nil, nil
-		}
-
-		// Check for circular reference
-		if r.isInAnalysisStack(fieldType.Name()) {
-			fieldIR.IsCycle = true
-			fieldIR.CycleNote = r.buildCyclePath(fieldType.Name())
-			// Don't continue analyzing - break the cycle
-			return fieldIR, nil
-		}
-
-		fieldIR.IsNested = true
-		// Recursively analyze nested struct
-		nestedIR, err := r.ReflectStruct(fieldType)
-		if err != nil {
-			return nil, fmt.Errorf("analyzing nested struct %s: %w", fieldType.Name(), err)
-		}
-		fieldIR.NestedStruct = nestedIR
-
-		// Check if nested struct is presence-only (boolean-to-presence pattern)
-		if nestedIR.BooleanToPresence != nil && nestedIR.BooleanToPresence.IsPresenceOnly {
-			// Convert to boolean - presence of element = true, absence = false
+			// An anonymous empty struct (such as *struct{} `xml:"extended_l2"`)
+			// is a presence-only element: expose it as a boolean. Any other
+			// anonymous struct is not supported and the field is skipped.
+			if fieldType.NumField() != 0 {
+				return nil, nil
+			}
 			fieldIR.TFType = "types.Bool"
-			fieldIR.IsNested = false
 			fieldIR.IsPresenceBoolean = true
-			// Keep NestedStruct reference for type name in conversion
-		} else if nestedIR.ValueWithUnitPattern != nil && nestedIR.ValueWithUnitPattern.FlattenStrategy == "flatten" {
-			// Chardata+attributes pattern: flatten to multiple fields
-			// This field will be handled specially - parent struct will get N+1 fields generated
-			// (1 for value + N for each attribute)
-			fieldIR.TFType = "FLATTEN_VALUE_UNIT" // Special marker (name kept for backwards compat)
-			fieldIR.IsNested = false
+			fieldIR.IsAnonymousPresence = true
 		} else {
-			fieldIR.TFType = "types.Object"
+			// Check for circular reference
+			if r.isInAnalysisStack(fieldType.Name()) {
+				fieldIR.IsCycle = true
+				fieldIR.CycleNote = r.buildCyclePath(fieldType.Name())
+				// Don't continue analyzing - break the cycle
+				return fieldIR, nil
+			}
+
+			fieldIR.IsNested = true
+			// Recursively analyze nested struct
+			nestedIR, err := r.ReflectStruct(fieldType)
+			if err != nil {
+				return nil, fmt.Errorf("analyzing nested struct %s: %w", fieldType.Name(), err)
+			}
+			fieldIR.NestedStruct = nestedIR
+
+			// Check if nested struct is presence-only (boolean-to-presence pattern)
+			if nestedIR.BooleanToPresence != nil && nestedIR.BooleanToPresence.IsPresenceOnly {
+				// Convert to boolean - presence of element = true, absence = false
+				fieldIR.TFType = "types.Bool"
+				fieldIR.IsNested = false
+				fieldIR.IsPresenceBoolean = true
+				// Keep NestedStruct reference for type name in conversion
+			} else if nestedIR.ValueWithUnitPattern != nil && nestedIR.ValueWithUnitPattern.FlattenStrategy == "flatten" {
+				// Chardata+attributes pattern: flatten to multiple fields
+				// This field will be handled specially - parent struct will get N+1 fields generated
+				// (1 for value + N for each attribute)
+				fieldIR.TFType = "FLATTEN_VALUE_UNIT" // Special marker (name kept for backwards compat)
+				fieldIR.IsNested = false
+			} else {
+				fieldIR.TFType = "types.Object"
+			}
 		}
 	} else {
 		// Map primitive types
