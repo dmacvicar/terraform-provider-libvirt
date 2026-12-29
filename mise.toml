@@ -1,5 +1,5 @@
 [tools]
-go = "1.26"
+go = "1.27"
 terraform = "1.15.9"
 opentofu = "1.13.14"
 golangci-lint = "2.10.1"
