@@ -116,10 +116,9 @@ func (r *VolumeResource) updateCapacity(ctx context.Context, model *VolumeResour
 	}
 	// The file may have another owner by now; keep the configured settings.
 	var d diag.Diagnostics
-	model.Target, d = withConfigured(ctx, model.Target, planModel.Target)
+	model.Target, d = withConfiguredTarget(ctx, model.Target, planModel.Target)
 	diags.Append(d...)
-	model.BackingStore, d = withConfigured(ctx, model.BackingStore, planModel.BackingStore)
-	diags.Append(d...)
+	model.BackingStore = planModel.BackingStore
 }
 
 // growVolume makes the volume at least as large as wanted. It never shrinks it.

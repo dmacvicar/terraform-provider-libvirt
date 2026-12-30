@@ -6,7 +6,7 @@ description: |-
   Manages a storage volume in a libvirt storage pool.
   A larger capacity grows the volume and keeps its data, if the pool type supports it (directory and file system pools do, LVM and ZFS pools do not). Changing any other setting, or making the volume smaller, replaces it: the old volume and its data are deleted. The plan then says must be replaced.
   Settings in target and backing_store are used when the volume is created. If the volume is changed outside Terraform later, the plan does not show it.
-  Imported volumes, and volumes created with provider version 0.9.9 or older, may have values in the state that were read from the volume. On the first change, removed settings and differences in allocation or existing permissions are therefore only saved to the state. For imported volumes this includes create. All other settings that differ from the volume, for example the format or cluster_size, still replace it. Check the plan before applying.
+  Imported volumes, and volumes created with provider version 0.9.9 or older, may have values in the state that were read from the volume. On the first change, removed settings and differences in allocation or existing permissions are therefore only saved to the state. For imported volumes this includes adding create; in all other cases changing or removing create replaces the volume. All other settings that differ from the volume, for example the format or cluster_size, still replace it. Check the plan before applying.
 ---
 
 # libvirt_volume (Resource)
@@ -17,7 +17,7 @@ A larger `capacity` grows the volume and keeps its data, if the pool type suppor
 
 Settings in `target` and `backing_store` are used when the volume is created. If the volume is changed outside Terraform later, the plan does not show it.
 
-Imported volumes, and volumes created with provider version 0.9.9 or older, may have values in the state that were read from the volume. On the first change, removed settings and differences in `allocation` or existing `permissions` are therefore only saved to the state. For imported volumes this includes `create`. All other settings that differ from the volume, for example the format or `cluster_size`, still replace it. Check the plan before applying.
+Imported volumes, and volumes created with provider version 0.9.9 or older, may have values in the state that were read from the volume. On the first change, removed settings and differences in `allocation` or existing `permissions` are therefore only saved to the state. For imported volumes this includes adding `create`; in all other cases changing or removing `create` replaces the volume. All other settings that differ from the volume, for example the format or `cluster_size`, still replace it. Check the plan before applying.
 
 ## Example Usage
 
@@ -217,8 +217,8 @@ See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements> (see [below for nested schema](#nestedatt--target--features))
 - `format` (Attributes) Sets the on-disk format metadata for the backing store volume; this must match the actual format of the backing image. (see [below for nested schema](#nestedatt--target--format))
-- `permissions` (Attributes) Ownership, mode and SELinux label that libvirt gives the volume when it creates it. libvirt changes the owner when a domain uses the volume; such changes are ignored. Changing this setting replaces the volume and deletes its data. On imported volumes, and volumes created with provider version 0.9.9 or older, the first change of an existing permission is only saved to the state, with a warning; adding one replaces the volume. (see [below for nested schema](#nestedatt--target--permissions))
-- `timestamps` (Attributes) Configures stored timestamps for the volume target, such as access and change times. (see [below for nested schema](#nestedatt--target--timestamps))
+- `permissions` (Attributes) Ownership, mode and SELinux label that libvirt gives the volume when it creates it. libvirt changes the owner when a domain uses the volume; such changes are ignored. Changing this setting replaces the volume and deletes its data. On imported volumes, and volumes created with provider version 0.9.9 or older, the first change of an existing permission is only saved to the state, with a warning; adding an owner, group or mode replaces the volume. (see [below for nested schema](#nestedatt--target--permissions))
+- `timestamps` (Attributes) Reports the access, change and modification times of the volume. libvirt ignores them when creating a volume, so setting them has no effect. (see [below for nested schema](#nestedatt--target--timestamps))
 
 Read-Only:
 

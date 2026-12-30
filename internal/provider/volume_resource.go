@@ -32,13 +32,13 @@ const volumeDescription = "Manages a storage volume in a libvirt storage pool.\n
 	"Terraform later, the plan does not show it.\n\n" +
 	"Imported volumes, and volumes created with provider version 0.9.9 or older, may have values in the state that were " +
 	"read from the volume. On the first change, removed settings and differences in `allocation` or existing `permissions` " +
-	"are therefore only saved to the state. For imported volumes this includes `create`. All other settings that differ " +
+	"are therefore only saved to the state. For imported volumes this includes adding `create`; in all other cases changing or removing `create` replaces the volume. All other settings that differ " +
 	"from the volume, for example the format or `cluster_size`, still replace it. Check the plan before applying."
 
 const volumePermissionsNote = "libvirt changes the owner when a domain uses the volume; such changes are ignored. " +
 	"Changing this setting replaces the volume and deletes its data. On imported volumes, and volumes created with provider " +
 	"version 0.9.9 or older, the first change of an existing permission is only saved to the state, with a warning; " +
-	"adding one replaces the volume."
+	"adding an owner, group or mode replaces the volume."
 
 // VolumeResource defines the resource implementation
 type VolumeResource struct {
@@ -492,10 +492,9 @@ func (r *VolumeResource) Read(ctx context.Context, req resource.ReadRequest, res
 	// like now; ignore what happened to it since.
 	if !isImport {
 		var diags diag.Diagnostics
-		model.Target, diags = withConfigured(ctx, model.Target, priorTarget)
+		model.Target, diags = withConfiguredTarget(ctx, model.Target, priorTarget)
 		resp.Diagnostics.Append(diags...)
-		model.BackingStore, diags = withConfigured(ctx, model.BackingStore, priorBackingStore)
-		resp.Diagnostics.Append(diags...)
+		model.BackingStore = priorBackingStore
 		if resp.Diagnostics.HasError() {
 			return
 		}

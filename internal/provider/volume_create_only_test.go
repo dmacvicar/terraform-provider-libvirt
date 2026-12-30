@@ -14,10 +14,12 @@ import (
 	"time"
 
 	libvirtclient "github.com/dmacvicar/terraform-provider-libvirt/v2/internal/libvirt"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -288,6 +290,30 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 				t.Errorf("state is not marked after apply: %s", applied.Private)
 			}
 		})
+	}
+}
+
+// The path is the only part of target that follows the volume, and does not
+// make the state look edited.
+func TestVolumeTargetFollowsPath(t *testing.T) {
+	types := map[string]attr.Type{"path": basetypes.StringType{}, "compat": basetypes.StringType{}}
+	target := func(path, compat string) basetypes.ObjectValue {
+		return basetypes.NewObjectValueMust(types, map[string]attr.Value{
+			"path": basetypes.NewStringValue(path), "compat": basetypes.NewStringValue(compat),
+		})
+	}
+	got, diags := withConfiguredTarget(context.Background(), target("/dev/new", "0.10"), target("/dev/old", "1.1"))
+	if diags.HasError() || !got.Equal(target("/dev/new", "1.1")) {
+		t.Errorf("got %s %v", got, diags)
+	}
+	print := func(path, compat string) string {
+		return string(volumeSettings{target: target(path, compat)}.fingerprint())
+	}
+	if print("/dev/old", "1.1") != print("/dev/new", "1.1") {
+		t.Error("the path changes the fingerprint")
+	}
+	if print("/dev/old", "1.1") == print("/dev/old", "0.10") {
+		t.Error("a setting does not change the fingerprint")
 	}
 }
 
