@@ -3,12 +3,18 @@
 page_title: "libvirt_volume Resource - terraform-provider-libvirt"
 subcategory: ""
 description: |-
-  
+  Manages a storage volume in a libvirt storage pool.
+  A larger capacity grows the volume and keeps its data. Changing any other setting, or making the volume smaller, replaces it: the old volume and its data are deleted. The plan then says must be replaced.
+  After an import, the first apply saves the configuration to the state. It leaves the volume alone if name, pool, type, the format and the backing file are the ones the volume has, and capacity is not smaller. Check the plan before applying.
 ---
 
 # libvirt_volume (Resource)
 
+Manages a storage volume in a libvirt storage pool.
 
+A larger `capacity` grows the volume and keeps its data. Changing any other setting, or making the volume smaller, replaces it: **the old volume and its data are deleted**. The plan then says `must be replaced`.
+
+After an import, the first apply saves the configuration to the state. It leaves the volume alone if `name`, `pool`, `type`, the format and the backing file are the ones the volume has, and `capacity` is not smaller. Check the plan before applying.
 
 ## Example Usage
 
@@ -323,3 +329,15 @@ See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 - `mtime` (String) Sets the last modification time (mtime) metadata for the volume target, using a user-provided timestamp value (seconds plus optional nanoseconds) that must be present for the volume definition. Examples: `seconds = 1716900000`, `seconds = 1716900000`, `nanoseconds = 123456789`.
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
+
+## Import
+
+Import is supported using the following syntax:
+
+The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
+
+```shell
+# The ID is the volume key. For file-based pools this is the path of the file;
+# "virsh vol-key --pool default example.qcow2" prints it.
+terraform import libvirt_volume.example /var/lib/libvirt/images/example.qcow2
+```

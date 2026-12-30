@@ -12,8 +12,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -25,6 +23,13 @@ import (
 // Ensure the implementation satisfies the resource.Resource interface
 var _ resource.Resource = &VolumeResource{}
 var _ resource.ResourceWithImportState = &VolumeResource{}
+
+const volumeDescription = "Manages a storage volume in a libvirt storage pool.\n\n" +
+	"A larger `capacity` grows the volume and keeps its data. Changing any other setting, or making the volume smaller, " +
+	"replaces it: **the old volume and its data are deleted**. The plan then says `must be replaced`.\n\n" +
+	"After an import, the first apply saves the configuration to the state. It leaves the volume alone if `name`, `pool`, " +
+	"`type`, the format and the backing file are the ones the volume has, and `capacity` is not smaller. Check the plan " +
+	"before applying."
 
 const volumePermissionsNote = "libvirt changes the owner when a domain uses the volume; such changes are ignored. " +
 	"Changing this setting replaces the volume and deletes its data, except on imported volumes and volumes created " +
@@ -93,7 +98,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	// backing_store is create-only too: libvirt cannot change the backing file
 	// of an existing volume, and the Update stub rejects every change.
 	backingStoreAttr := mustSingleNestedAttribute(generated.StorageVolumeBackingStoreSchemaAttribute(), "StorageVolumeBackingStore")
-	backingStoreAttr.PlanModifiers = append(backingStoreAttr.PlanModifiers, replaceUnlessOnlyPermissionsDrifted())
+	backingStoreAttr.PlanModifiers = append(backingStoreAttr.PlanModifiers, replaceIfObjectEdited())
 
 	// Use generated schema with provider-specific overrides
 	resp.Schema = generated.StorageVolumeSchema(map[string]schema.Attribute{
@@ -133,7 +138,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			Optional:    true,
 			Computed:    true,
 			PlanModifiers: []planmodifier.Int64{
-				int64planmodifier.RequiresReplaceIfConfigured(),
+				replaceIfAllocationEdited(),
 			},
 		},
 		"target": schema.SingleNestedAttribute{
@@ -141,7 +146,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			Optional:    true,
 			Attributes:  targetAttrs,
 			PlanModifiers: []planmodifier.Object{
-				replaceUnlessOnlyPermissionsDrifted(),
+				replaceIfObjectEdited(),
 			},
 		},
 		"backing_store": backingStoreAttr,
@@ -161,17 +166,22 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				},
 			},
 			PlanModifiers: []planmodifier.Object{
-				objectplanmodifier.RequiresReplace(),
+				replaceIfContentEdited(),
 			},
 		},
 	})
 
 	// The remaining settings from the generated schema are create-only as well.
-	for _, name := range []string{"type", "allocation_unit", "physical_unit"} {
+	for name, modifier := range map[string]planmodifier.String{
+		"type":            replaceIfStringEdited(),
+		"allocation_unit": replaceIfReportedUnitEdited(),
+		"physical_unit":   replaceIfReportedUnitEdited(),
+	} {
 		a := mustStringAttribute(resp.Schema.Attributes[name], "StorageVolume."+name)
-		a.PlanModifiers = append(a.PlanModifiers, stringplanmodifier.RequiresReplace())
+		a.PlanModifiers = append(a.PlanModifiers, modifier)
 		resp.Schema.Attributes[name] = a
 	}
+	resp.Schema.MarkdownDescription = volumeDescription
 	capacityUnit := mustStringAttribute(resp.Schema.Attributes["capacity_unit"], "StorageVolume.capacity_unit")
 	capacityUnit.PlanModifiers = append(capacityUnit.PlanModifiers, replaceIfCapacityUnitShrinks())
 	resp.Schema.Attributes["capacity_unit"] = capacityUnit
@@ -433,7 +443,7 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	resp.Diagnostics.Append(markVolumePermissionsConfigured(ctx, resp.Private)...)
+	resp.Diagnostics.Append(markVolumeConfigured(ctx, resp.Private)...)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
@@ -560,8 +570,8 @@ func (r *VolumeResource) readVolume(ctx context.Context, model *VolumeResourceMo
 	return diags
 }
 
-// Update grows the volume, and saves configured permissions to a state that may
-// hold permissions read from the file. Every other change is planned as a
+// Update grows the volume, and saves the configuration to a state that may hold
+// values read from the volume instead. Every other change is planned as a
 // replacement and must not get here.
 func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state VolumeResourceModel
@@ -571,19 +581,29 @@ func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	// Everything except the capacity and permissions must be unchanged.
+	// Undo everything that is handled here; the rest must be unchanged.
+	var diags diag.Diagnostics
+	configured := hasMark(ctx, req.Private, volumeConfiguredKey, &resp.Diagnostics)
 	rest := plan
 	rest.Capacity, rest.CapacityUnit = state.Capacity, state.CapacityUnit
-	if rest.Allocation.IsUnknown() {
+	if rest.Allocation.IsUnknown() || !configured {
 		rest.Allocation = state.Allocation
 	}
 	if rest.Physical.IsUnknown() {
 		rest.Physical = state.Physical
 	}
-	var diags diag.Diagnostics
-	rest.Target, diags = replacePermissions(ctx, plan.Target, state.Target)
+	if !configured {
+		rest.AllocationUnit, rest.PhysicalUnit = state.AllocationUnit, state.PhysicalUnit
+		if rest.Type.IsNull() {
+			rest.Type = state.Type
+		}
+	}
+	if contentOnlySaved(ctx, state.Create, req.Private, &resp.Diagnostics) {
+		rest.Create = state.Create
+	}
+	rest.Target, diags = ignoreSavedOnly(ctx, "target", plan.Target, state.Target, configured)
 	resp.Diagnostics.Append(diags...)
-	rest.BackingStore, diags = replacePermissions(ctx, plan.BackingStore, state.BackingStore)
+	rest.BackingStore, diags = ignoreSavedOnly(ctx, "backing_store", plan.BackingStore, state.BackingStore, configured)
 	resp.Diagnostics.Append(diags...)
 	unchanged := req.State
 	resp.Diagnostics.Append(unchanged.Set(ctx, &rest)...)
@@ -613,7 +633,10 @@ func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 	if wanted == before {
-		plan.Allocation, plan.Physical = rest.Allocation, rest.Physical
+		if plan.Allocation.IsUnknown() {
+			plan.Allocation = state.Allocation
+		}
+		plan.Physical = rest.Physical
 	} else {
 		r.updateCapacity(ctx, &plan, wanted, &resp.Diagnostics)
 		if resp.Diagnostics.HasError() {
@@ -621,7 +644,7 @@ func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest,
 		}
 	}
 
-	resp.Diagnostics.Append(markVolumePermissionsConfigured(ctx, resp.Private)...)
+	resp.Diagnostics.Append(markVolumeConfigured(ctx, resp.Private)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -668,4 +691,5 @@ func (r *VolumeResource) Delete(ctx context.Context, req resource.DeleteRequest,
 func (r *VolumeResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 	resource.ImportStatePassthroughID(ctx, path.Root("key"), req, resp)
+	resp.Diagnostics.Append(resp.Private.SetKey(ctx, volumeImportedKey, []byte("true"))...)
 }
