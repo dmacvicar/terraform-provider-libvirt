@@ -114,11 +114,11 @@ func (r *VolumeResource) updateCapacity(ctx context.Context, model *VolumeResour
 	if diags.HasError() {
 		return
 	}
-	// The file may have another owner by now; keep the configured permissions.
+	// The file may have another owner by now; keep the configured settings.
 	var d diag.Diagnostics
-	model.Target, d = replacePermissions(ctx, model.Target, planModel.Target)
+	model.Target, d = withConfigured(ctx, model.Target, planModel.Target)
 	diags.Append(d...)
-	model.BackingStore, d = replacePermissions(ctx, model.BackingStore, planModel.BackingStore)
+	model.BackingStore, d = withConfigured(ctx, model.BackingStore, planModel.BackingStore)
 	diags.Append(d...)
 }
 
@@ -181,16 +181,33 @@ func (r *VolumeResource) activeDomainUsing(volume golibvirt.StorageVol) (string,
 	return "", nil
 }
 
+// domainUsesVolume looks at the disks of the domain, their backing files and
+// copy targets, and at file systems.
 func domainUsesVolume(def *libvirtxml.Domain, pool, name, volumePath string) bool {
 	if def.Devices == nil {
 		return false
 	}
+	matches := func(source *libvirtxml.DomainDiskSource) bool {
+		return source != nil &&
+			(source.File != nil && source.File.File == volumePath ||
+				source.Block != nil && source.Block.Dev == volumePath ||
+				source.Volume != nil && source.Volume.Pool == pool && source.Volume.Volume == name)
+	}
 	for _, disk := range def.Devices.Disks {
-		switch source := disk.Source; {
-		case source == nil:
-		case source.File != nil && source.File.File == volumePath,
-			source.Block != nil && source.Block.Dev == volumePath,
-			source.Volume != nil && source.Volume.Pool == pool && source.Volume.Volume == name:
+		if matches(disk.Source) || disk.Mirror != nil && matches(disk.Mirror.Source) {
+			return true
+		}
+		for backing := disk.BackingStore; backing != nil; backing = backing.BackingStore {
+			if matches(backing.Source) {
+				return true
+			}
+		}
+	}
+	for _, fs := range def.Devices.Filesystems {
+		if source := fs.Source; source != nil &&
+			(source.File != nil && source.File.File == volumePath ||
+				source.Block != nil && source.Block.Dev == volumePath ||
+				source.Volume != nil && source.Volume.Pool == pool && source.Volume.Volume == name) {
 			return true
 		}
 	}

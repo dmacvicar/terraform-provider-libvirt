@@ -1,14 +1,23 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -18,9 +27,13 @@ import (
 //   - Imported volumes have everything libvirt reports in the state, also what
 //     nobody configures, such as timestamps.
 //   - libvirt changes the owner of a volume when a domain uses it, and does not
-//     always change it back. Older versions saved that to the state.
+//     always change it back. It also detects the format again. Older versions
+//     saved that to the state.
 //
-// Private state keys mark states that are known to hold the configuration.
+// A private state key marks states that are known to hold the configuration. It
+// has a fingerprint of the settings, because an older version that refreshes
+// the state keeps the key but changes the settings.
+//
 // Without the mark, differences that need not come from an edit are only saved
 // to the state, instead of deleting a volume nobody wanted to change.
 const (
@@ -37,36 +50,64 @@ type privateSetter interface {
 	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
 }
 
-// markVolumeConfigured records that the state holds the configuration.
-func markVolumeConfigured(ctx context.Context, private privateSetter) diag.Diagnostics {
-	return private.SetKey(ctx, volumeConfiguredKey, []byte("true"))
+// volumeSettings are the settings that are read from the volume again and again.
+type volumeSettings struct {
+	target, backingStore types.Object
 }
 
-func hasMark(ctx context.Context, private privateGetter, key string, diags *diag.Diagnostics) bool {
-	value, d := private.GetKey(ctx, key)
+func (v volumeSettings) fingerprint() []byte {
+	sum := sha256.Sum256([]byte(describeSet(v.target) + "|" + describeSet(v.backingStore)))
+	return []byte(`"` + hex.EncodeToString(sum[:]) + `"`)
+}
+
+// describeSet writes down the attributes that are set, so that attributes a
+// later version adds do not matter.
+func describeSet(v attr.Value) string {
+	obj, ok := v.(types.Object)
+	if !ok || obj.IsNull() || obj.IsUnknown() {
+		return v.String()
+	}
+	attrs := obj.Attributes()
+	var out strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(attrs)) {
+		if !attrs[name].IsNull() {
+			fmt.Fprintf(&out, "%s={%s}", name, describeSet(attrs[name]))
+		}
+	}
+	return out.String()
+}
+
+// markVolumeConfigured records that the state holds the configuration.
+func markVolumeConfigured(ctx context.Context, private privateSetter, model *VolumeResourceModel) diag.Diagnostics {
+	return private.SetKey(ctx, volumeConfiguredKey, volumeSettings{model.Target, model.BackingStore}.fingerprint())
+}
+
+func volumeConfigured(ctx context.Context, private privateGetter, state tfsdk.State, diags *diag.Diagnostics) bool {
+	value, d := private.GetKey(ctx, volumeConfiguredKey)
+	diags.Append(d...)
+	var settings volumeSettings
+	diags.Append(state.GetAttribute(ctx, path.Root("target"), &settings.target)...)
+	diags.Append(state.GetAttribute(ctx, path.Root("backing_store"), &settings.backingStore)...)
+	return !diags.HasError() && bytes.Equal(value, settings.fingerprint())
+}
+
+func volumeImported(ctx context.Context, private privateGetter, diags *diag.Diagnostics) bool {
+	value, d := private.GetKey(ctx, volumeImportedKey)
 	diags.Append(d...)
 	return string(value) == "true"
 }
 
-// withPriorPermissions returns obj with the permissions of prior, if prior has any.
-func withPriorPermissions(ctx context.Context, obj, prior types.Object) (types.Object, diag.Diagnostics) {
-	if obj.IsNull() || obj.IsUnknown() || prior.IsNull() || prior.IsUnknown() {
-		return obj, nil
+// withConfigured returns the configured settings of an object that was read
+// again. Only target.path is not a setting.
+func withConfigured(ctx context.Context, read, configured types.Object) (types.Object, diag.Diagnostics) {
+	if read.IsNull() || read.IsUnknown() || configured.IsNull() || configured.IsUnknown() {
+		return configured, nil
 	}
-	if permissions := prior.Attributes()[volumePermissionsAttr]; permissions.IsNull() || permissions.IsUnknown() {
-		return obj, nil
+	attrs := configured.Attributes()
+	if attrs["path"].IsUnknown() {
+		attrs["path"] = read.Attributes()["path"]
 	}
-	return replacePermissions(ctx, obj, prior)
-}
-
-// replacePermissions returns obj with the permissions of from, even if those are null.
-func replacePermissions(ctx context.Context, obj, from types.Object) (types.Object, diag.Diagnostics) {
-	if obj.IsNull() || obj.IsUnknown() || from.IsNull() || from.IsUnknown() {
-		return obj, nil
-	}
-	attrs := obj.Attributes()
-	attrs[volumePermissionsAttr] = from.Attributes()[volumePermissionsAttr]
-	return types.ObjectValue(obj.AttributeTypes(ctx), attrs)
+	return types.ObjectValue(configured.AttributeTypes(ctx), attrs)
 }
 
 const createOnlyDescription = "Changing this replaces the volume."
@@ -91,6 +132,9 @@ func ignoreSavedOnly(ctx context.Context, name string, plan, state types.Object,
 		case name == "target" && attrName == "path":
 			// Computed; it gets its value from the state after the plan modifiers of target.
 			ignore = planned.IsUnknown()
+		case attrName == "timestamps":
+			// Reported only; libvirt ignores them on input.
+			ignore = true
 		case attrName == "cluster_size" || attrName == "cluster_size_unit":
 			ignore = sameClusterSize || !configured && planned.IsNull()
 		default:
@@ -120,7 +164,7 @@ func sameSize(before, beforeUnit, after, afterUnit attr.Value) bool {
 func replaceIfObjectEdited() planmodifier.Object {
 	return objectplanmodifier.RequiresReplaceIf(
 		func(ctx context.Context, req planmodifier.ObjectRequest, resp *objectplanmodifier.RequiresReplaceIfFuncResponse) {
-			configured := hasMark(ctx, req.Private, volumeConfiguredKey, &resp.Diagnostics)
+			configured := volumeConfigured(ctx, req.Private, req.State, &resp.Diagnostics)
 			rest, diags := ignoreSavedOnly(ctx, req.Path.String(), req.PlanValue, req.StateValue, configured)
 			resp.Diagnostics.Append(diags...)
 			if resp.Diagnostics.HasError() {
@@ -150,7 +194,7 @@ func replaceIfObjectEdited() planmodifier.Object {
 func replaceIfStringEdited() planmodifier.String {
 	return stringplanmodifier.RequiresReplaceIf(
 		func(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-			resp.RequiresReplace = !req.PlanValue.IsNull() || hasMark(ctx, req.Private, volumeConfiguredKey, &resp.Diagnostics)
+			resp.RequiresReplace = !req.PlanValue.IsNull() || volumeConfigured(ctx, req.Private, req.State, &resp.Diagnostics)
 		}, createOnlyDescription, createOnlyDescription)
 }
 
@@ -159,7 +203,7 @@ func replaceIfStringEdited() planmodifier.String {
 func replaceIfReportedUnitEdited() planmodifier.String {
 	return stringplanmodifier.RequiresReplaceIf(
 		func(ctx context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-			resp.RequiresReplace = hasMark(ctx, req.Private, volumeConfiguredKey, &resp.Diagnostics)
+			resp.RequiresReplace = volumeConfigured(ctx, req.Private, req.State, &resp.Diagnostics)
 		}, createOnlyDescription, createOnlyDescription)
 }
 
@@ -169,7 +213,7 @@ func replaceIfReportedUnitEdited() planmodifier.String {
 func replaceIfAllocationEdited() planmodifier.Int64 {
 	return int64planmodifier.RequiresReplaceIf(
 		func(ctx context.Context, req planmodifier.Int64Request, resp *int64planmodifier.RequiresReplaceIfFuncResponse) {
-			resp.RequiresReplace = !req.ConfigValue.IsNull() && hasMark(ctx, req.Private, volumeConfiguredKey, &resp.Diagnostics)
+			resp.RequiresReplace = !req.ConfigValue.IsNull() && volumeConfigured(ctx, req.Private, req.State, &resp.Diagnostics)
 		}, createOnlyDescription, createOnlyDescription)
 }
 
@@ -179,7 +223,7 @@ func replaceIfAllocationEdited() planmodifier.Int64 {
 func replaceIfContentEdited() planmodifier.Object {
 	return objectplanmodifier.RequiresReplaceIf(
 		func(ctx context.Context, req planmodifier.ObjectRequest, resp *objectplanmodifier.RequiresReplaceIfFuncResponse) {
-			if !contentOnlySaved(ctx, req.StateValue, req.Private, &resp.Diagnostics) {
+			if !contentOnlySaved(ctx, req.StateValue, req.Private, req.State, &resp.Diagnostics) {
 				resp.RequiresReplace = true
 				return
 			}
@@ -189,8 +233,8 @@ func replaceIfContentEdited() planmodifier.Object {
 		}, createOnlyDescription, createOnlyDescription)
 }
 
-func contentOnlySaved(ctx context.Context, state types.Object, private privateGetter, diags *diag.Diagnostics) bool {
-	return state.IsNull() && hasMark(ctx, private, volumeImportedKey, diags) && !hasMark(ctx, private, volumeConfiguredKey, diags)
+func contentOnlySaved(ctx context.Context, create types.Object, private privateGetter, state tfsdk.State, diags *diag.Diagnostics) bool {
+	return create.IsNull() && volumeImported(ctx, private, diags) && !volumeConfigured(ctx, private, state, diags)
 }
 
 // setsOtherPermissions reports whether a permission is configured and differs from the state.
@@ -231,7 +275,8 @@ func samePermissions(a, b attr.Value) bool {
 }
 
 // addsPermissions reports whether after sets a permission that before does not
-// have. Reading a volume never drops one, so this is always an edit.
+// have. Reading a volume never drops one, so this is always an edit. The label
+// is different: it is missing whenever the host has no SELinux.
 func addsPermissions(a, b attr.Value) bool {
 	if a.IsNull() {
 		return !b.IsNull()
@@ -241,7 +286,7 @@ func addsPermissions(a, b attr.Value) bool {
 		return false
 	}
 	for name, value := range after {
-		if before[name].IsNull() && !value.IsNull() {
+		if name != "label" && before[name].IsNull() && !value.IsNull() {
 			return true
 		}
 	}
