@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -112,11 +113,8 @@ func TestAccDomainResource_basic(t *testing.T) {
 	})
 }
 
-// TODO: UEFI firmware configuration needs more work
-// The firmware attribute is not directly mapped in older libvirt XML
-// We need to handle this through the loader element properly
+// With firmware = "efi", libvirt picks the firmware files itself.
 func TestAccDomainResource_uefi(t *testing.T) {
-	t.Skip("UEFI firmware configuration needs additional XML mapping work")
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -127,7 +125,6 @@ func TestAccDomainResource_uefi(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("libvirt_domain.test", "name", "test-domain-uefi"),
 					resource.TestCheckResourceAttr("libvirt_domain.test", "os.firmware", "efi"),
-					resource.TestCheckResourceAttrSet("libvirt_domain.test", "os.loader"),
 				),
 			},
 		},
@@ -212,7 +209,10 @@ resource "libvirt_domain" "test" {
     type_arch        = "x86_64"
     type_machine     = "q35"
     firmware    = "efi"
-    loader = "/usr/share/edk2/x64/OVMF_CODE.fd"
+  }
+
+  features = {
+    acpi = true
   }
 }
 `, name)
@@ -2406,7 +2406,9 @@ resource "libvirt_domain" "test" {
 
 // TPM support requires swtpm to be installed on the host
 func TestAccDomainResource_tpm(t *testing.T) {
-	t.Skip("TPM emulator (swtpm) not available in test environment")
+	if _, err := exec.LookPath("swtpm"); err != nil {
+		t.Skip("swtpm is not installed")
+	}
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -2418,7 +2420,7 @@ func TestAccDomainResource_tpm(t *testing.T) {
 					resource.TestCheckResourceAttr("libvirt_domain.test", "name", "test-domain-tpm"),
 					resource.TestCheckResourceAttr("libvirt_domain.test", "devices.tpms.#", "1"),
 					resource.TestCheckResourceAttr("libvirt_domain.test", "devices.tpms.0.model", "tpm-tis"),
-					resource.TestCheckResourceAttr("libvirt_domain.test", "devices.tpms.0.backend_type", "emulator"),
+					resource.TestCheckResourceAttr("libvirt_domain.test", "devices.tpms.0.backend.emulator.version", "2.0"),
 				),
 			},
 		},
@@ -2444,7 +2446,11 @@ resource "libvirt_domain" "test" {
     tpms = [
       {
         model        = "tpm-tis"
-        backend_type = "emulator"
+        backend = {
+          emulator = {
+            version = "2.0"
+          }
+        }
       }
     ]
   }

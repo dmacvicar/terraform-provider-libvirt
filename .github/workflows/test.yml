@@ -87,7 +87,9 @@ jobs:
             qemu-utils \
             libvirt-daemon-system \
             libvirt-clients \
-            libvirt-dev
+            libvirt-dev \
+            swtpm \
+            swtpm-tools
 
       - name: Start libvirtd and configure permissions
         run: |
