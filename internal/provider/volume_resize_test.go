@@ -58,6 +58,26 @@ func TestDomainUsesVolume(t *testing.T) {
 	}
 }
 
+func TestDomainUsesVolumeIndirectly(t *testing.T) {
+	for name, device := range map[string]string{
+		"backing file": `<disk type="file"><source file="/pool/top"/><backingStore type="file"><source file="/pool/mid"/>` +
+			`<backingStore type="file"><source file="/pool/a"/></backingStore></backingStore><target dev="vda"/></disk>`,
+		"copy target": `<disk type="file"><source file="/pool/top"/><mirror type="file" job="copy"><source file="/pool/a"/></mirror><target dev="vda"/></disk>`,
+		"file system": `<filesystem type="file"><source file="/pool/a"/><target dir="/"/></filesystem>`,
+	} {
+		var def libvirtxml.Domain
+		if err := def.Unmarshal(`<domain type="kvm"><devices>` + device + `</devices></domain>`); err != nil {
+			t.Fatal(err)
+		}
+		if !domainUsesVolume(&def, "p", "a", "/pool/a") {
+			t.Errorf("%s: not found", name)
+		}
+		if domainUsesVolume(&def, "p", "b", "/pool/b") {
+			t.Errorf("%s: found another volume", name)
+		}
+	}
+}
+
 func volumeAction(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
 	return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("libvirt_volume.test", action)}}
 }

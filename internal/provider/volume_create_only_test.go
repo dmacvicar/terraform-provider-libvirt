@@ -1,16 +1,23 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	libvirtclient "github.com/dmacvicar/terraform-provider-libvirt/v2/internal/libvirt"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -78,10 +85,18 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 		return v
 	}
 
+	touched := func(mtime string) map[string]any {
+		target := volumeTarget(perms("0", "0640"))
+		target["timestamps"] = map[string]any{"mtime": mtime}
+		return target
+	}
+
 	tests := map[string]struct {
 		state, config map[string]any
 		configured    bool // the state is marked as holding the configuration
 		imported      bool
+		stale         bool           // marked, but an older version changed the state since
+		wantState     map[string]any // after apply, if not the same as config
 		replace, warn bool
 		planOnly      bool // applying needs libvirt
 	}{
@@ -136,6 +151,11 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 		"content added after first apply": {config: map[string]any{"create": content}, imported: true, configured: true, replace: true},
 		"allocation edited":               {config: map[string]any{"allocation": 0}, configured: true, replace: true},
 		"type removed":                    {state: map[string]any{"type": "file"}, configured: true, replace: true},
+		"timestamps differ":               {state: map[string]any{"target": touched("1")}, config: map[string]any{"target": touched("2")}, configured: true},
+		"import, timestamps differ":       {state: imported(map[string]any{"target": touched("1")}), config: map[string]any{"target": touched("2")}, imported: true},
+		"import, label configured":        {state: imported(nil), config: map[string]any{"target": volumeTarget(map[string]any{"owner": "0", "label": "x"})}, imported: true, warn: true},
+		"owner saved by older version":    {config: map[string]any{"target": volumeTarget(perms("107", "0640"))}, stale: true, warn: true},
+		"unit without capacity":           {config: map[string]any{"capacity": nil, "capacity_unit": "KiB"}, wantState: map[string]any{"capacity": 1, "capacity_unit": "KiB"}},
 		"type edited":                     {config: map[string]any{"type": "file"}, replace: true},
 	}
 
@@ -186,6 +206,9 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 					config[computed] = nil
 				}
 			}
+			if config["capacity"] == nil {
+				proposed["capacity"] = state["capacity"]
+			}
 			if target, ok := config["target"].(map[string]any); ok {
 				target = maps.Clone(target)
 				target["path"] = "/pool/test.qcow2"
@@ -196,8 +219,22 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 			}
 
 			marks := map[string][]byte{}
+			fingerprint := func(v map[string]any) []byte {
+				var schemaResp fwresource.SchemaResponse
+				NewVolumeResource().Schema(ctx, fwresource.SchemaRequest{}, &schemaResp)
+				s := tfsdk.State{Schema: schemaResp.Schema, Raw: volumeValue(t, typ, v)}
+				var settings volumeSettings
+				if s.GetAttribute(ctx, path.Root("target"), &settings.target).HasError() ||
+					s.GetAttribute(ctx, path.Root("backing_store"), &settings.backingStore).HasError() {
+					t.Fatal("cannot read the settings")
+				}
+				return settings.fingerprint()
+			}
 			if tt.configured {
-				marks[volumeConfiguredKey] = []byte("true")
+				marks[volumeConfiguredKey] = fingerprint(state)
+			}
+			if tt.stale {
+				marks[volumeConfiguredKey] = fingerprint(volumeWith(map[string]any{"target": volumeTarget(perms("958", "0640"))}))
 			}
 			if tt.imported {
 				marks[volumeImportedKey] = []byte("true")
@@ -235,7 +272,8 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := proposed
+			want := maps.Clone(proposed)
+			maps.Copy(want, tt.wantState)
 			if name == "mode written shorter" {
 				want = state // same mode, so the state is left alone
 			}
@@ -246,7 +284,7 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 			if err := json.Unmarshal(applied.Private, &marks); err != nil {
 				t.Fatal(err)
 			}
-			if string(marks[volumeConfiguredKey]) != "true" {
+			if !bytes.Equal(marks[volumeConfiguredKey], fingerprint(want)) {
 				t.Errorf("state is not marked after apply: %s", applied.Private)
 			}
 		})
@@ -300,6 +338,74 @@ func TestAccVolumeResource_ownerChangedByDomain(t *testing.T) {
 			},
 		},
 	})
+}
+
+// libvirt detects the format again whenever it looks at the file. A different
+// result must not replace the volume.
+func TestAccVolumeResource_formatDetectedAgain(t *testing.T) {
+	poolPath := t.TempDir()
+	config := testAccVolumeResourceConfigResize(poolPath, "raw", "capacity = 1048576", "")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				PreConfig: func() {
+					if err := testAccMakeVolumeLookLikeQcow2(poolPath + "/test-volume-resize"); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config:           config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			},
+		},
+	})
+}
+
+func testAccMakeVolumeLookLikeQcow2(key string) error {
+	client, err := libvirtclient.NewClient(context.Background(), testAccLibvirtURI())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Close() }()
+	volume, err := client.Libvirt().StorageVolLookupByKey(key)
+	if err != nil {
+		return err
+	}
+
+	// Version 2 header: 64 KiB clusters, 1 MiB, tables in the next clusters.
+	header := make([]byte, 65536)
+	copy(header, "QFI\xfb")
+	binary.BigEndian.PutUint32(header[4:], 2)
+	binary.BigEndian.PutUint32(header[20:], 16)
+	binary.BigEndian.PutUint64(header[24:], 1048576)
+	binary.BigEndian.PutUint32(header[36:], 1)
+	binary.BigEndian.PutUint64(header[40:], 0x30000)
+	binary.BigEndian.PutUint64(header[48:], 0x10000)
+	binary.BigEndian.PutUint32(header[56:], 1)
+	if err := client.Libvirt().StorageVolUpload(volume, bytes.NewReader(header), 0, uint64(len(header)), 0); err != nil {
+		return err
+	}
+	pool, err := client.Libvirt().StoragePoolLookupByName(volume.Pool)
+	if err != nil {
+		return err
+	}
+
+	// The upload starts a refresh of its own, so the format may take a moment.
+	for range 20 {
+		_ = client.Libvirt().StoragePoolRefresh(pool, 0)
+		xml, err := client.Libvirt().StorageVolGetXMLDesc(volume, 0)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(xml, `<format type='qcow2'/>`) {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("libvirt did not detect the new format")
 }
 
 // testAccCheckVolumeOwnerOnHost checks whether the owner libvirt reports is the one in the state.
