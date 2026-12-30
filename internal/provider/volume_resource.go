@@ -157,6 +157,13 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			},
 		},
 	})
+
+	// The remaining settings from the generated schema are create-only as well.
+	for _, name := range []string{"type", "allocation_unit", "capacity_unit", "physical_unit"} {
+		a := mustStringAttribute(resp.Schema.Attributes[name], "StorageVolume."+name)
+		a.PlanModifiers = append(a.PlanModifiers, stringplanmodifier.RequiresReplace())
+		resp.Schema.Attributes[name] = a
+	}
 }
 
 // Configure configures the resource
