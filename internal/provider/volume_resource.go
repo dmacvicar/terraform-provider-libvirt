@@ -26,6 +26,10 @@ import (
 var _ resource.Resource = &VolumeResource{}
 var _ resource.ResourceWithImportState = &VolumeResource{}
 
+const volumePermissionsNote = "libvirt changes the owner when a domain uses the volume; such changes are ignored. " +
+	"Changing this setting replaces the volume and deletes its data, except on imported volumes and volumes created " +
+	"with provider version 0.9.9 or older: there the first difference is only saved to the state, with a warning."
+
 // VolumeResource defines the resource implementation
 type VolumeResource struct {
 	client *libvirt.Client
@@ -82,12 +86,14 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	modeAttr.PlanModifiers = append(modeAttr.PlanModifiers, OctalModePlanModifier())
 	permissionsAttrs["mode"] = modeAttr
 	permissionsAttr.Attributes = permissionsAttrs
+	permissionsAttr.Description = "Ownership, mode and SELinux label that libvirt gives the volume when it creates it. " + volumePermissionsNote
+	permissionsAttr.MarkdownDescription = permissionsAttr.Description
 	targetAttrs["permissions"] = permissionsAttr
 
 	// backing_store is create-only too: libvirt cannot change the backing file
 	// of an existing volume, and the Update stub rejects every change.
 	backingStoreAttr := mustSingleNestedAttribute(generated.StorageVolumeBackingStoreSchemaAttribute(), "StorageVolumeBackingStore")
-	backingStoreAttr.PlanModifiers = append(backingStoreAttr.PlanModifiers, objectplanmodifier.RequiresReplace())
+	backingStoreAttr.PlanModifiers = append(backingStoreAttr.PlanModifiers, replaceUnlessOnlyPermissionsDrifted())
 
 	// Use generated schema with provider-specific overrides
 	resp.Schema = generated.StorageVolumeSchema(map[string]schema.Attribute{
@@ -117,7 +123,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			Optional:    true,
 			Computed:    true,
 			PlanModifiers: []planmodifier.Int64{
-				int64planmodifier.RequiresReplace(),
+				int64planmodifier.RequiresReplaceIfConfigured(),
 			},
 		},
 		"allocation": schema.Int64Attribute{
@@ -125,7 +131,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			Optional:    true,
 			Computed:    true,
 			PlanModifiers: []planmodifier.Int64{
-				int64planmodifier.RequiresReplace(),
+				int64planmodifier.RequiresReplaceIfConfigured(),
 			},
 		},
 		"target": schema.SingleNestedAttribute{
@@ -133,7 +139,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			Optional:    true,
 			Attributes:  targetAttrs,
 			PlanModifiers: []planmodifier.Object{
-				objectplanmodifier.RequiresReplace(),
+				replaceUnlessOnlyPermissionsDrifted(),
 			},
 		},
 		"backing_store": backingStoreAttr,
@@ -422,6 +428,8 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	resp.Diagnostics.Append(markVolumePermissionsConfigured(ctx, resp.Private)...)
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
 
@@ -441,6 +449,8 @@ func (r *VolumeResource) Read(ctx context.Context, req resource.ReadRequest, res
 		plan = &model.StorageVolumeModel
 	}
 
+	priorTarget, priorBackingStore := model.Target, model.BackingStore
+
 	// Look up the volume by key
 	volume, err := r.client.Libvirt().StorageVolLookupByKey(model.Key.ValueString())
 	if err != nil {
@@ -454,6 +464,16 @@ func (r *VolumeResource) Read(ctx context.Context, req resource.ReadRequest, res
 
 	// Read the volume state (use current state as plan to preserve user intent)
 	resp.Diagnostics.Append(r.readVolume(ctx, &model, volume, plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Permissions only matter at creation; ignore what happened to the file since.
+	var diags diag.Diagnostics
+	model.Target, diags = withPriorPermissions(ctx, model.Target, priorTarget)
+	resp.Diagnostics.Append(diags...)
+	model.BackingStore, diags = withPriorPermissions(ctx, model.BackingStore, priorBackingStore)
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -535,12 +555,50 @@ func (r *VolumeResource) readVolume(ctx context.Context, model *VolumeResourceMo
 	return diags
 }
 
-// Update updates the storage volume (volumes are immutable, so this should not be called)
+// Update saves configured permissions to a state that may hold permissions read
+// from the file. Volumes are immutable: every other change is planned as a
+// replacement and must not get here.
 func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError(
-		"Update Not Supported",
-		"Storage volumes cannot be updated. All changes require replacement.",
-	)
+	var plan, state VolumeResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Nothing is changed in libvirt, so computed values stay as they are.
+	if plan.Capacity.IsUnknown() {
+		plan.Capacity = state.Capacity
+	}
+	if plan.Allocation.IsUnknown() {
+		plan.Allocation = state.Allocation
+	}
+	if plan.Physical.IsUnknown() {
+		plan.Physical = state.Physical
+	}
+
+	// Everything except permissions must be unchanged.
+	rest := plan
+	var diags diag.Diagnostics
+	rest.Target, diags = replacePermissions(ctx, plan.Target, state.Target)
+	resp.Diagnostics.Append(diags...)
+	rest.BackingStore, diags = replacePermissions(ctx, plan.BackingStore, state.BackingStore)
+	resp.Diagnostics.Append(diags...)
+	unchanged := req.State
+	resp.Diagnostics.Append(unchanged.Set(ctx, &rest)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !unchanged.Raw.Equal(req.State.Raw) {
+		resp.Diagnostics.AddError(
+			"Update Not Supported",
+			"Storage volumes cannot be updated. All changes require replacement.",
+		)
+		return
+	}
+
+	resp.Diagnostics.Append(markVolumePermissionsConfigured(ctx, resp.Private)...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 // Delete deletes the storage volume
