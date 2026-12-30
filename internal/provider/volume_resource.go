@@ -118,11 +118,13 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			},
 		},
 		"capacity": schema.Int64Attribute{
-			Description: "Volume capacity in bytes (required unless using create.content)",
-			Optional:    true,
-			Computed:    true,
+			Description: "Volume capacity, in bytes unless capacity_unit is set (required unless using create.content). " +
+				"A larger value grows the volume and keeps its data; domains using it must be shut down, and partitions and " +
+				"filesystems inside it are not changed. A smaller value replaces the volume and deletes its data.",
+			Optional: true,
+			Computed: true,
 			PlanModifiers: []planmodifier.Int64{
-				int64planmodifier.RequiresReplaceIfConfigured(),
+				replaceIfCapacityShrinks(),
 			},
 		},
 		"allocation": schema.Int64Attribute{
@@ -164,11 +166,14 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 	})
 
 	// The remaining settings from the generated schema are create-only as well.
-	for _, name := range []string{"type", "allocation_unit", "capacity_unit", "physical_unit"} {
+	for _, name := range []string{"type", "allocation_unit", "physical_unit"} {
 		a := mustStringAttribute(resp.Schema.Attributes[name], "StorageVolume."+name)
 		a.PlanModifiers = append(a.PlanModifiers, stringplanmodifier.RequiresReplace())
 		resp.Schema.Attributes[name] = a
 	}
+	capacityUnit := mustStringAttribute(resp.Schema.Attributes["capacity_unit"], "StorageVolume.capacity_unit")
+	capacityUnit.PlanModifiers = append(capacityUnit.PlanModifiers, replaceIfCapacityUnitShrinks())
+	resp.Schema.Attributes["capacity_unit"] = capacityUnit
 }
 
 // Configure configures the resource
@@ -510,8 +515,8 @@ func (r *VolumeResource) readVolume(ctx context.Context, model *VolumeResourceMo
 	return diags
 }
 
-// Update saves configured permissions to a state that may hold permissions read
-// from the file. Volumes are immutable: every other change is planned as a
+// Update grows the volume, and saves configured permissions to a state that may
+// hold permissions read from the file. Every other change is planned as a
 // replacement and must not get here.
 func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state VolumeResourceModel
@@ -521,19 +526,15 @@ func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest,
 		return
 	}
 
-	// Nothing is changed in libvirt, so computed values stay as they are.
-	if plan.Capacity.IsUnknown() {
-		plan.Capacity = state.Capacity
-	}
-	if plan.Allocation.IsUnknown() {
-		plan.Allocation = state.Allocation
-	}
-	if plan.Physical.IsUnknown() {
-		plan.Physical = state.Physical
-	}
-
-	// Everything except permissions must be unchanged.
+	// Everything except the capacity and permissions must be unchanged.
 	rest := plan
+	rest.Capacity, rest.CapacityUnit = state.Capacity, state.CapacityUnit
+	if rest.Allocation.IsUnknown() {
+		rest.Allocation = state.Allocation
+	}
+	if rest.Physical.IsUnknown() {
+		rest.Physical = state.Physical
+	}
 	var diags diag.Diagnostics
 	rest.Target, diags = replacePermissions(ctx, plan.Target, state.Target)
 	resp.Diagnostics.Append(diags...)
@@ -547,9 +548,32 @@ func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if !unchanged.Raw.Equal(req.State.Raw) {
 		resp.Diagnostics.AddError(
 			"Update Not Supported",
-			"Storage volumes cannot be updated. All changes require replacement.",
+			"Only the capacity of a storage volume can be updated. All other changes require replacement.",
 		)
 		return
+	}
+
+	before, err := capacityInBytes(state.Capacity, state.CapacityUnit)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("capacity"), "Invalid Capacity In State", err.Error())
+		return
+	}
+	if plan.Capacity.IsUnknown() {
+		// No longer configured: keep the size, in bytes.
+		plan.Capacity = types.Int64Value(int64(before))
+	}
+	wanted, err := capacityInBytes(plan.Capacity, plan.CapacityUnit)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("capacity"), "Invalid Capacity", err.Error())
+		return
+	}
+	if wanted == before {
+		plan.Allocation, plan.Physical = rest.Allocation, rest.Physical
+	} else {
+		r.updateCapacity(ctx, &plan, wanted, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 
 	resp.Diagnostics.Append(markVolumePermissionsConfigured(ctx, resp.Private)...)

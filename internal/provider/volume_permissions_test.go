@@ -59,13 +59,14 @@ func volumeBacking(path string, permissions any) map[string]any {
 }
 
 // Plans, and applies unless the plan replaces the volume. No libvirt needed.
-func TestVolumeResourcePermissionsPlan(t *testing.T) {
+func TestVolumeResourceUpdatePlan(t *testing.T) {
 	perms := func(owner, mode string) map[string]any { return map[string]any{"owner": owner, "mode": mode} }
 
 	tests := map[string]struct {
 		state, config map[string]any
 		configured    bool // the state is marked as holding configured permissions
 		replace, warn bool
+		planOnly      bool // applying needs libvirt
 	}{
 		"nothing changed":       {configured: true},
 		"nothing changed, old":  {},
@@ -92,9 +93,13 @@ func TestVolumeResourcePermissionsPlan(t *testing.T) {
 			config: map[string]any{"backing_store": volumeBacking("/pool/other", nil)}, replace: true,
 		},
 		"owner differs and capacity edited, old": {
-			config: map[string]any{"target": volumeTarget(perms("107", "0640")), "capacity": 2048}, replace: true, warn: true,
+			config: map[string]any{"target": volumeTarget(perms("107", "0640")), "capacity": 2048}, warn: true, planOnly: true,
 		},
-		"capacity unit edited":   {config: map[string]any{"capacity_unit": "KiB"}, replace: true},
+		"capacity larger":        {config: map[string]any{"capacity": 2048}, planOnly: true},
+		"capacity smaller":       {config: map[string]any{"capacity": 1023}, replace: true},
+		"capacity unit larger":   {config: map[string]any{"capacity_unit": "kib"}, planOnly: true},
+		"capacity unit smaller":  {state: map[string]any{"capacity_unit": "KiB"}, config: map[string]any{"capacity_unit": "KB"}, replace: true},
+		"same size, other unit":  {config: map[string]any{"capacity": 1, "capacity_unit": "KiB"}},
 		"allocation unit edited": {config: map[string]any{"allocation_unit": "KiB"}, replace: true},
 		"physical unit edited":   {config: map[string]any{"physical_unit": "KiB"}, replace: true},
 		"type edited":            {config: map[string]any{"type": "file"}, replace: true},
@@ -157,7 +162,7 @@ func TestVolumeResourcePermissionsPlan(t *testing.T) {
 			if replace := len(plan.RequiresReplace) > 0; replace != tt.replace {
 				t.Fatalf("replace = %v (%v), want %v", replace, plan.RequiresReplace, tt.replace)
 			}
-			if tt.replace {
+			if tt.replace || tt.planOnly {
 				return
 			}
 
