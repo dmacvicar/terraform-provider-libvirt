@@ -29,7 +29,7 @@ func NewLibvirtXMLReflector() *LibvirtXMLReflector {
 
 // ReflectStruct analyzes a libvirtxml struct and returns its IR.
 func (r *LibvirtXMLReflector) ReflectStruct(structType reflect.Type) (*generator.StructIR, error) {
-	if structType.Kind() == reflect.Ptr {
+	if structType.Kind() == reflect.Pointer {
 		structType = structType.Elem()
 	}
 
@@ -227,7 +227,7 @@ func (r *LibvirtXMLReflector) analyzeField(structName string, field reflect.Stru
 
 	// Analyze Go type
 	fieldType := field.Type
-	fieldIR.IsPointer = fieldType.Kind() == reflect.Ptr
+	fieldIR.IsPointer = fieldType.Kind() == reflect.Pointer
 
 	if fieldIR.IsPointer {
 		fieldType = fieldType.Elem()
@@ -243,7 +243,7 @@ func (r *LibvirtXMLReflector) analyzeField(structName string, field reflect.Stru
 		elemType := fieldType.Elem()
 
 		// Handle pointer to element type (e.g., []*DomainDisk)
-		if elemType.Kind() == reflect.Ptr {
+		if elemType.Kind() == reflect.Pointer {
 			elemType = elemType.Elem()
 		}
 
@@ -351,7 +351,7 @@ func (r *LibvirtXMLReflector) analyzeField(structName string, field reflect.Stru
 }
 
 func xmlTagFromChildXMLName(fieldType reflect.Type) (string, error) {
-	if fieldType.Kind() == reflect.Ptr {
+	if fieldType.Kind() == reflect.Pointer {
 		fieldType = fieldType.Elem()
 	}
 
