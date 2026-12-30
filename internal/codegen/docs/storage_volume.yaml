@@ -18,7 +18,7 @@ entries:
     description: Sets the path to the backing image used by this volume, either as an absolute host path or a pool-relative path (for example, "/var/lib/libvirt/images/base.qcow2").
     reference: https://libvirt.org/formatstorage.html#backing-store-elements
   - path: storage_volume.backing_store.permissions
-    description: Configures POSIX ownership and SELinux label metadata for the backing store volume, controlling how the backing file is labeled and accessed on the host.
+    description: Configures POSIX ownership and SELinux label metadata for the backing store volume, controlling how the backing file is labeled and accessed on the host. Later changes by libvirt are ignored; changing this setting replaces the volume.
     reference: https://libvirt.org/formatstorage.html#backing-store-elements
   - path: storage_volume.capacity_unit
     description: Sets the unit used for `capacity` (for example `bytes`, `KiB`, `MiB`, `GiB`), matching libvirt’s `unit` attribute semantics.

@@ -1,0 +1,334 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+
+	libvirtclient "github.com/dmacvicar/terraform-provider-libvirt/v2/internal/libvirt"
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"libvirt.org/go/libvirtxml"
+)
+
+// volumeValue builds a value of the given type; attributes that are not set are null.
+func volumeValue(t *testing.T, typ tftypes.Type, v any) tftypes.Value {
+	t.Helper()
+	obj, isObject := typ.(tftypes.Object)
+	fields, isMap := v.(map[string]any)
+	if !isObject || !isMap {
+		return tftypes.NewValue(typ, v)
+	}
+	values := map[string]tftypes.Value{}
+	for name, attrType := range obj.AttributeTypes {
+		values[name] = volumeValue(t, attrType, fields[name])
+	}
+	for name := range fields {
+		if _, ok := values[name]; !ok {
+			t.Fatalf("no attribute %q", name)
+		}
+	}
+	return tftypes.NewValue(typ, values)
+}
+
+func volumeWith(overrides map[string]any) map[string]any {
+	v := map[string]any{
+		"id": "/pool/test.qcow2", "key": "/pool/test.qcow2", "path": "/pool/test.qcow2",
+		"name": "test.qcow2", "pool": "default",
+		"capacity": 1024, "allocation": 512, "physical": 512,
+		"target": volumeTarget(map[string]any{"owner": "0", "mode": "0640"}),
+	}
+	maps.Copy(v, overrides)
+	return v
+}
+
+func volumeTarget(permissions any) map[string]any {
+	return map[string]any{"path": "/pool/test.qcow2", "format": map[string]any{"type": "qcow2"}, "permissions": permissions}
+}
+
+func volumeBacking(path string, permissions any) map[string]any {
+	return map[string]any{"path": path, "permissions": permissions}
+}
+
+// Plans, and applies unless the plan replaces the volume. No libvirt needed.
+func TestVolumeResourcePermissionsPlan(t *testing.T) {
+	perms := func(owner, mode string) map[string]any { return map[string]any{"owner": owner, "mode": mode} }
+
+	tests := map[string]struct {
+		state, config map[string]any
+		configured    bool // the state is marked as holding configured permissions
+		replace, warn bool
+	}{
+		"nothing changed":       {configured: true},
+		"nothing changed, old":  {},
+		"owner edited":          {config: map[string]any{"target": volumeTarget(perms("107", "0640"))}, configured: true, replace: true},
+		"mode edited":           {config: map[string]any{"target": volumeTarget(perms("0", "0600"))}, configured: true, replace: true},
+		"mode written shorter":  {config: map[string]any{"target": volumeTarget(perms("0", "640"))}, configured: true},
+		"permissions removed":   {config: map[string]any{"target": volumeTarget(nil)}, configured: true, replace: true},
+		"owner differs, old":    {config: map[string]any{"target": volumeTarget(perms("107", "0640"))}, warn: true},
+		"removed, old":          {config: map[string]any{"target": volumeTarget(nil)}, warn: true},
+		"group added, old":      {config: map[string]any{"target": volumeTarget(map[string]any{"owner": "0", "group": "0", "mode": "0640"})}, replace: true},
+		"permissions added old": {state: map[string]any{"target": volumeTarget(nil)}, replace: true},
+		"format and owner, old": {config: map[string]any{"target": map[string]any{"path": "/pool/test.qcow2", "format": map[string]any{"type": "raw"}, "permissions": perms("107", "0640")}}, replace: true},
+		"backing file owner, old": {
+			state:  map[string]any{"backing_store": volumeBacking("/pool/base", perms("958", "0640"))},
+			config: map[string]any{"backing_store": volumeBacking("/pool/base", perms("0", "0640"))}, warn: true,
+		},
+		"backing file owner edited": {
+			state:      map[string]any{"backing_store": volumeBacking("/pool/base", perms("958", "0640"))},
+			config:     map[string]any{"backing_store": volumeBacking("/pool/base", perms("0", "0640"))},
+			configured: true, replace: true,
+		},
+		"backing file changed": {
+			state:  map[string]any{"backing_store": volumeBacking("/pool/base", nil)},
+			config: map[string]any{"backing_store": volumeBacking("/pool/other", nil)}, replace: true,
+		},
+		"owner differs and capacity edited, old": {
+			config: map[string]any{"target": volumeTarget(perms("107", "0640")), "capacity": 2048}, replace: true, warn: true,
+		},
+		"capacity unit edited":   {config: map[string]any{"capacity_unit": "KiB"}, replace: true},
+		"allocation unit edited": {config: map[string]any{"allocation_unit": "KiB"}, replace: true},
+		"physical unit edited":   {config: map[string]any{"physical_unit": "KiB"}, replace: true},
+		"type edited":            {config: map[string]any{"type": "file"}, replace: true},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			server := providerserver.NewProtocol6(New("test")())()
+			schemas, err := server.GetProviderSchema(ctx, &tfprotov6.GetProviderSchemaRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			typ := schemas.ResourceSchemas["libvirt_volume"].ValueType()
+			dynamic := func(v map[string]any) *tfprotov6.DynamicValue {
+				d, err := tfprotov6.NewDynamicValue(typ, volumeValue(t, typ, v))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &d
+			}
+			noErrors := func(diags []*tfprotov6.Diagnostic) (warned bool) {
+				for _, d := range diags {
+					if d.Severity == tfprotov6.DiagnosticSeverityError {
+						t.Fatalf("%s: %s", d.Summary, d.Detail)
+					}
+					warned = true
+				}
+				return warned
+			}
+
+			// Terraform proposes the prior value for computed attributes that
+			// are not configured; allocation is one here.
+			state := volumeWith(tt.state)
+			proposed := volumeWith(tt.config)
+			config := volumeWith(tt.config)
+			for _, computed := range []string{"id", "key", "path", "physical", "allocation"} {
+				config[computed] = nil
+			}
+			target := maps.Clone(config["target"].(map[string]any))
+			target["path"] = nil
+			config["target"] = target
+
+			var private []byte
+			if tt.configured {
+				if private, err = json.Marshal(map[string][]byte{volumePermissionsConfiguredKey: []byte("true")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plan, err := server.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{
+				TypeName: "libvirt_volume", PriorState: dynamic(state), ProposedNewState: dynamic(proposed),
+				Config: dynamic(config), PriorPrivate: private,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if warned := noErrors(plan.Diagnostics); warned != tt.warn {
+				t.Errorf("warning = %v, want %v", warned, tt.warn)
+			}
+			if replace := len(plan.RequiresReplace) > 0; replace != tt.replace {
+				t.Fatalf("replace = %v (%v), want %v", replace, plan.RequiresReplace, tt.replace)
+			}
+			if tt.replace {
+				return
+			}
+
+			applied, err := server.ApplyResourceChange(ctx, &tfprotov6.ApplyResourceChangeRequest{
+				TypeName: "libvirt_volume", PriorState: dynamic(state), PlannedState: plan.PlannedState,
+				Config: dynamic(config), PlannedPrivate: plan.PlannedPrivate,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			noErrors(applied.Diagnostics)
+			got, err := applied.NewState.Unmarshal(typ)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := proposed
+			if name == "mode written shorter" {
+				want = state // same mode, so the state is left alone
+			}
+			if diff, err := got.Diff(volumeValue(t, typ, want)); err != nil || len(diff) > 0 {
+				t.Errorf("state after apply: %v %v", diff, err)
+			}
+			var marks map[string][]byte
+			if err := json.Unmarshal(applied.Private, &marks); err != nil {
+				t.Fatal(err)
+			}
+			if string(marks[volumePermissionsConfiguredKey]) != "true" {
+				t.Errorf("state is not marked after apply: %s", applied.Private)
+			}
+		})
+	}
+}
+
+// Starting a domain changes the owner of its volumes. Stopping it does not
+// change back the owner of a base volume. Neither may show up in a plan.
+func TestAccVolumeResource_ownerChangedByDomain(t *testing.T) {
+	poolPath := t.TempDir()
+	// QEMU runs as another user and must be able to reach the volumes.
+	for _, dir := range []string{filepath.Dir(poolPath), poolPath} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emptyPlan := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccVolumeResourceConfigOwner(poolPath, "0", true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("libvirt_domain.test", "running", "true"),
+					testAccCheckVolumeOwnerOnHost("libvirt_volume.base", false),
+					testAccCheckVolumeOwnerOnHost("libvirt_volume.overlay", false),
+				),
+			},
+			{
+				Config:           testAccVolumeResourceConfigOwner(poolPath, "0", true),
+				ConfigPlanChecks: emptyPlan,
+			},
+			{
+				// The domain is gone.
+				Config: testAccVolumeResourceConfigOwner(poolPath, "0", false),
+				Check:  testAccCheckVolumeOwnerOnHost("libvirt_volume.base", false),
+			},
+			{
+				Config:           testAccVolumeResourceConfigOwner(poolPath, "0", false),
+				ConfigPlanChecks: emptyPlan,
+			},
+			{
+				// Editing the owner still replaces the volume.
+				Config: testAccVolumeResourceConfigOwner(poolPath, "1", false),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("libvirt_volume.base", plancheck.ResourceActionReplace),
+				}},
+				Check: testAccCheckVolumeOwnerOnHost("libvirt_volume.base", true),
+			},
+		},
+	})
+}
+
+// testAccCheckVolumeOwnerOnHost checks whether the owner libvirt reports is the one in the state.
+func testAccCheckVolumeOwnerOnHost(name string, same bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		volume := s.RootModule().Resources[name].Primary
+		ctx := context.Background()
+		client, err := libvirtclient.NewClient(ctx, testAccLibvirtURI())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = client.Close() }()
+		found, err := client.Libvirt().StorageVolLookupByKey(volume.Attributes["key"])
+		if err != nil {
+			return err
+		}
+		xml, err := client.Libvirt().StorageVolGetXMLDesc(found, 0)
+		if err != nil {
+			return err
+		}
+		var def libvirtxml.StorageVolume
+		if err := def.Unmarshal(xml); err != nil {
+			return err
+		}
+		onHost, inState := def.Target.Permissions.Owner, volume.Attributes["target.permissions.owner"]
+		if (onHost == inState) != same {
+			return fmt.Errorf("%s: owner is %s on the host and %s in the state", name, onHost, inState)
+		}
+		return nil
+	}
+}
+
+func testAccVolumeResourceConfigOwner(poolPath, owner string, domain bool) string {
+	config := fmt.Sprintf(`
+resource "libvirt_pool" "test" {
+  name = "test-pool-volume-owner"
+  type = "dir"
+  target = {
+    path = %[1]q
+  }
+}
+
+resource "libvirt_volume" "base" {
+  name     = "test-volume-owner-base.qcow2"
+  pool     = libvirt_pool.test.name
+  capacity = 10485760
+  target = {
+    format      = { type = "qcow2" }
+    permissions = { owner = %[2]q, group = "0", mode = "0644" }
+  }
+}
+
+resource "libvirt_volume" "overlay" {
+  name     = "test-volume-owner.qcow2"
+  pool     = libvirt_pool.test.name
+  capacity = 10485760
+  target = {
+    format      = { type = "qcow2" }
+    permissions = { owner = "0", group = "0", mode = "0644" }
+  }
+  backing_store = {
+    path        = libvirt_volume.base.path
+    format      = { type = "qcow2" }
+    permissions = { owner = %[2]q, group = "0", mode = "0644" }
+  }
+}
+`, poolPath, owner)
+	if domain {
+		config += `
+resource "libvirt_domain" "test" {
+  name    = "test-domain-volume-owner"
+  memory  = 128
+  vcpu    = 1
+  type    = "kvm"
+  running = true
+
+  os = {
+    type    = "hvm"
+    arch    = "x86_64"
+    machine = "q35"
+  }
+
+  devices = {
+    disks = [{
+      driver = { name = "qemu", type = "qcow2" }
+      source = { file = { file = libvirt_volume.overlay.path } }
+      target = { dev = "vda", bus = "virtio" }
+    }]
+  }
+}
+`
+	}
+	return config
+}

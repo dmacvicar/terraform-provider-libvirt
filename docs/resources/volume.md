@@ -113,7 +113,7 @@ See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
 - `physical_unit` (String) Sets the unit used for `physical` (for example `bytes`, `KiB`, `MiB`, `GiB`), matching libvirt’s `unit` attribute semantics.
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
-- `target` (Attributes) (see [below for nested schema](#nestedatt--target))
+- `target` (Attributes) Volume target device and format. Changing it requires replacement. (see [below for nested schema](#nestedatt--target))
 - `type` (String) Sets the actual storage volume type reported by libvirt (for example `file`, `block`, `dir`, `network`, `netdir`, or `ploop`), matching the `type` attribute libvirt exposes for the volume; the value is user-provided and should be consistent with the underlying storage backend.
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-xml>
@@ -141,7 +141,7 @@ See: <https://libvirt.org/formatstorage.html#backing-store-elements>
 Optional:
 
 - `format` (Attributes) Sets the on-disk format metadata for the backing store volume; this must match the actual format of the backing image. (see [below for nested schema](#nestedatt--backing_store--format))
-- `permissions` (Attributes) Configures POSIX ownership and SELinux label metadata for the backing store volume, controlling how the backing file is labeled and accessed on the host. (see [below for nested schema](#nestedatt--backing_store--permissions))
+- `permissions` (Attributes) Configures POSIX ownership and SELinux label metadata for the backing store volume, controlling how the backing file is labeled and accessed on the host. Later changes by libvirt are ignored; changing this setting replaces the volume. (see [below for nested schema](#nestedatt--backing_store--permissions))
 
 <a id="nestedatt--backing_store--format"></a>
 ### Nested Schema for `backing_store.format`
@@ -208,7 +208,7 @@ See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements>
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-target-elements> (see [below for nested schema](#nestedatt--target--features))
 - `format` (Attributes) Sets the on-disk format metadata for the backing store volume; this must match the actual format of the backing image. (see [below for nested schema](#nestedatt--target--format))
-- `permissions` (Attributes) Configures POSIX ownership and SELinux label metadata for the backing store volume, controlling how the backing file is labeled and accessed on the host. (see [below for nested schema](#nestedatt--target--permissions))
+- `permissions` (Attributes) Ownership, mode and SELinux label that libvirt gives the volume when it creates it. libvirt changes the owner when a domain uses the volume; such changes are ignored. Changing this setting replaces the volume and deletes its data, except on imported volumes and volumes created with provider version 0.9.9 or older: there the first difference is only saved to the state, with a warning. (see [below for nested schema](#nestedatt--target--permissions))
 - `timestamps` (Attributes) Configures stored timestamps for the volume target, such as access and change times. (see [below for nested schema](#nestedatt--target--timestamps))
 
 Read-Only:
