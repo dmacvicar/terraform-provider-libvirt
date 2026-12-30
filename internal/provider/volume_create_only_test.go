@@ -62,9 +62,26 @@ func volumeBacking(path string, permissions any) map[string]any {
 func TestVolumeResourceUpdatePlan(t *testing.T) {
 	perms := func(owner, mode string) map[string]any { return map[string]any{"owner": owner, "mode": mode} }
 
+	content := map[string]any{"content": map[string]any{"url": "file:///image"}}
+	// What an import saves: everything libvirt reports.
+	imported := func(overrides map[string]any) map[string]any {
+		v := map[string]any{
+			"type": "file", "capacity_unit": "bytes", "allocation_unit": "bytes", "physical_unit": "bytes",
+			"target": map[string]any{
+				"path": "/pool/test.qcow2", "format": map[string]any{"type": "qcow2"}, "compat": "1.1",
+				"cluster_size": 65536, "cluster_size_unit": "bytes",
+				"permissions": map[string]any{"owner": "0", "group": "0", "mode": "0600"},
+				"timestamps":  map[string]any{"mtime": "1798643482.341961776"},
+			},
+		}
+		maps.Copy(v, overrides)
+		return v
+	}
+
 	tests := map[string]struct {
 		state, config map[string]any
-		configured    bool // the state is marked as holding configured permissions
+		configured    bool // the state is marked as holding the configuration
+		imported      bool
 		replace, warn bool
 		planOnly      bool // applying needs libvirt
 	}{
@@ -75,7 +92,7 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 		"mode written shorter":  {config: map[string]any{"target": volumeTarget(perms("0", "640"))}, configured: true},
 		"permissions removed":   {config: map[string]any{"target": volumeTarget(nil)}, configured: true, replace: true},
 		"owner differs, old":    {config: map[string]any{"target": volumeTarget(perms("107", "0640"))}, warn: true},
-		"removed, old":          {config: map[string]any{"target": volumeTarget(nil)}, warn: true},
+		"removed, old":          {config: map[string]any{"target": volumeTarget(nil)}},
 		"group added, old":      {config: map[string]any{"target": volumeTarget(map[string]any{"owner": "0", "group": "0", "mode": "0640"})}, replace: true},
 		"permissions added old": {state: map[string]any{"target": volumeTarget(nil)}, replace: true},
 		"format and owner, old": {config: map[string]any{"target": map[string]any{"path": "/pool/test.qcow2", "format": map[string]any{"type": "raw"}, "permissions": perms("107", "0640")}}, replace: true},
@@ -95,14 +112,31 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 		"owner differs and capacity edited, old": {
 			config: map[string]any{"target": volumeTarget(perms("107", "0640")), "capacity": 2048}, warn: true, planOnly: true,
 		},
-		"capacity larger":        {config: map[string]any{"capacity": 2048}, planOnly: true},
-		"capacity smaller":       {config: map[string]any{"capacity": 1023}, replace: true},
-		"capacity unit larger":   {config: map[string]any{"capacity_unit": "kib"}, planOnly: true},
-		"capacity unit smaller":  {state: map[string]any{"capacity_unit": "KiB"}, config: map[string]any{"capacity_unit": "KB"}, replace: true},
-		"same size, other unit":  {config: map[string]any{"capacity": 1, "capacity_unit": "KiB"}},
-		"allocation unit edited": {config: map[string]any{"allocation_unit": "KiB"}, replace: true},
-		"physical unit edited":   {config: map[string]any{"physical_unit": "KiB"}, replace: true},
-		"type edited":            {config: map[string]any{"type": "file"}, replace: true},
+		"capacity larger":                 {config: map[string]any{"capacity": 2048}, planOnly: true},
+		"capacity smaller":                {config: map[string]any{"capacity": 1023}, replace: true},
+		"capacity unit larger":            {config: map[string]any{"capacity_unit": "kib"}, planOnly: true},
+		"capacity unit smaller":           {state: map[string]any{"capacity_unit": "KiB"}, config: map[string]any{"capacity_unit": "KB"}, replace: true},
+		"same size, other unit":           {config: map[string]any{"capacity": 1, "capacity_unit": "KiB"}},
+		"allocation unit edited":          {config: map[string]any{"allocation_unit": "KiB"}, configured: true, replace: true},
+		"physical unit edited":            {config: map[string]any{"physical_unit": "KiB"}, configured: true, replace: true},
+		"import, same volume":             {state: imported(nil), imported: true},
+		"import, no target":               {state: imported(nil), config: map[string]any{"target": nil}, imported: true},
+		"import, other size unit":         {state: imported(nil), config: map[string]any{"capacity": 1, "capacity_unit": "KiB"}, imported: true},
+		"import, initial allocation":      {state: imported(nil), config: map[string]any{"allocation": 0}, imported: true},
+		"import, cluster size unit":       {state: imported(nil), config: map[string]any{"target": map[string]any{"format": map[string]any{"type": "qcow2"}, "cluster_size": 64, "cluster_size_unit": "KiB"}}, imported: true},
+		"import, other cluster size":      {state: imported(nil), config: map[string]any{"target": map[string]any{"format": map[string]any{"type": "qcow2"}, "cluster_size": 128, "cluster_size_unit": "KiB"}}, imported: true, replace: true},
+		"import, other type":              {state: imported(nil), config: map[string]any{"type": "block"}, imported: true, replace: true},
+		"import, other format":            {state: imported(nil), config: map[string]any{"target": map[string]any{"format": map[string]any{"type": "raw"}}}, imported: true, replace: true},
+		"import, smaller":                 {state: imported(nil), config: map[string]any{"capacity": 1000}, imported: true, replace: true},
+		"import, other owner":             {state: imported(nil), config: map[string]any{"target": volumeTarget(perms("107", "0600"))}, imported: true, warn: true},
+		"import, same backing file":       {state: imported(map[string]any{"backing_store": volumeBacking("/pool/base", perms("0", "0644"))}), config: map[string]any{"backing_store": volumeBacking("/pool/base", nil)}, imported: true},
+		"import, other backing file":      {state: imported(map[string]any{"backing_store": volumeBacking("/pool/base", nil)}), config: map[string]any{"backing_store": volumeBacking("/pool/other", nil)}, imported: true, replace: true},
+		"import, content configured":      {state: imported(nil), config: map[string]any{"create": content}, imported: true, warn: true},
+		"content added, not imported":     {config: map[string]any{"create": content}, replace: true},
+		"content added after first apply": {config: map[string]any{"create": content}, imported: true, configured: true, replace: true},
+		"allocation edited":               {config: map[string]any{"allocation": 0}, configured: true, replace: true},
+		"type removed":                    {state: map[string]any{"type": "file"}, configured: true, replace: true},
+		"type edited":                     {config: map[string]any{"type": "file"}, replace: true},
 	}
 
 	for name, tt := range tests {
@@ -131,23 +165,46 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 				return warned
 			}
 
+			// An imported volume is planned with a config that only has what users write.
+			if tt.imported && !tt.configured && tt.config["target"] == nil {
+				if _, removed := tt.config["target"]; !removed {
+					tt.config = maps.Clone(tt.config)
+					if tt.config == nil {
+						tt.config = map[string]any{}
+					}
+					tt.config["target"] = map[string]any{"format": map[string]any{"type": "qcow2"}}
+				}
+			}
+
 			// Terraform proposes the prior value for computed attributes that
-			// are not configured; allocation is one here.
+			// are not configured. That includes target.path.
 			state := volumeWith(tt.state)
 			proposed := volumeWith(tt.config)
 			config := volumeWith(tt.config)
 			for _, computed := range []string{"id", "key", "path", "physical", "allocation"} {
-				config[computed] = nil
-			}
-			target := maps.Clone(config["target"].(map[string]any))
-			target["path"] = nil
-			config["target"] = target
-
-			var private []byte
-			if tt.configured {
-				if private, err = json.Marshal(map[string][]byte{volumePermissionsConfiguredKey: []byte("true")}); err != nil {
-					t.Fatal(err)
+				if _, set := tt.config[computed]; !set {
+					config[computed] = nil
 				}
+			}
+			if target, ok := config["target"].(map[string]any); ok {
+				target = maps.Clone(target)
+				target["path"] = "/pool/test.qcow2"
+				proposed["target"] = target
+				target = maps.Clone(target)
+				target["path"] = nil
+				config["target"] = target
+			}
+
+			marks := map[string][]byte{}
+			if tt.configured {
+				marks[volumeConfiguredKey] = []byte("true")
+			}
+			if tt.imported {
+				marks[volumeImportedKey] = []byte("true")
+			}
+			private, err := json.Marshal(marks)
+			if err != nil {
+				t.Fatal(err)
 			}
 			plan, err := server.PlanResourceChange(ctx, &tfprotov6.PlanResourceChangeRequest{
 				TypeName: "libvirt_volume", PriorState: dynamic(state), ProposedNewState: dynamic(proposed),
@@ -185,11 +242,11 @@ func TestVolumeResourceUpdatePlan(t *testing.T) {
 			if diff, err := got.Diff(volumeValue(t, typ, want)); err != nil || len(diff) > 0 {
 				t.Errorf("state after apply: %v %v", diff, err)
 			}
-			var marks map[string][]byte
+			clear(marks)
 			if err := json.Unmarshal(applied.Private, &marks); err != nil {
 				t.Fatal(err)
 			}
-			if string(marks[volumePermissionsConfiguredKey]) != "true" {
+			if string(marks[volumeConfiguredKey]) != "true" {
 				t.Errorf("state is not marked after apply: %s", applied.Private)
 			}
 		})

@@ -14,6 +14,7 @@ import (
 
 	libvirtclient "github.com/dmacvicar/terraform-provider-libvirt/v2/internal/libvirt"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -167,6 +168,69 @@ func TestAccVolumeResource_importByKey(t *testing.T) {
 					"target.permissions",
 					"target.timestamps",
 					"type",
+				},
+			},
+		},
+	})
+}
+
+// The first apply after an import must not replace the volume, and settle the state.
+func TestAccVolumeResource_importThenApply(t *testing.T) {
+	poolPath := t.TempDir()
+	config := func(volume string) string {
+		return fmt.Sprintf(`
+resource "libvirt_pool" "test" {
+  name = "test-pool-volume-import-apply"
+  type = "dir"
+  target = {
+    path = %q
+  }
+}
+%s
+`, poolPath, volume)
+	}
+	volume := func(size string) string {
+		return `
+resource "libvirt_volume" "test" {
+  name = "test-volume-import-apply.qcow2"
+  pool = libvirt_pool.test.name
+  ` + size + `
+  target = {
+    format = { type = "qcow2" }
+  }
+}
+`
+	}
+	imported := `
+import {
+  to = libvirt_volume.test
+  id = "` + poolPath + `/test-volume-import-apply.qcow2"
+}
+`
+	forget := `
+removed {
+  from = libvirt_volume.test
+  lifecycle {
+    destroy = false
+  }
+}
+`
+	written := volume("capacity = 1\n capacity_unit = \"MiB\"\n allocation = 0")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config(volume("capacity = 1048576"))},
+			{Config: config(forget)},
+			{
+				Config:           config(imported + written),
+				ConfigPlanChecks: volumeAction(plancheck.ResourceActionUpdate),
+			},
+			{
+				Config: config(written),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
 				},
 			},
 		},
