@@ -1,6 +1,6 @@
 module github.com/dmacvicar/terraform-provider-libvirt/v2
 
-go 1.26
+go 1.27
 
 require (
 	github.com/digitalocean/go-libvirt v0.0.0-20260814190004-1a83157e1858
