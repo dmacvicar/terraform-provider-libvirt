@@ -56,13 +56,14 @@ type volumeSettings struct {
 }
 
 func (v volumeSettings) fingerprint() []byte {
-	sum := sha256.Sum256([]byte(describeSet(v.target) + "|" + describeSet(v.backingStore)))
+	// target.path is reported by libvirt, not a setting.
+	sum := sha256.Sum256([]byte(describeSet(v.target, "path") + "|" + describeSet(v.backingStore)))
 	return []byte(`"` + hex.EncodeToString(sum[:]) + `"`)
 }
 
 // describeSet writes down the attributes that are set, so that attributes a
 // later version adds do not matter.
-func describeSet(v attr.Value) string {
+func describeSet(v attr.Value, except ...string) string {
 	obj, ok := v.(types.Object)
 	if !ok || obj.IsNull() || obj.IsUnknown() {
 		return v.String()
@@ -70,7 +71,7 @@ func describeSet(v attr.Value) string {
 	attrs := obj.Attributes()
 	var out strings.Builder
 	for _, name := range slices.Sorted(maps.Keys(attrs)) {
-		if !attrs[name].IsNull() {
+		if !attrs[name].IsNull() && !slices.Contains(except, name) {
 			fmt.Fprintf(&out, "%s={%s}", name, describeSet(attrs[name]))
 		}
 	}
@@ -97,15 +98,15 @@ func volumeImported(ctx context.Context, private privateGetter, diags *diag.Diag
 	return string(value) == "true"
 }
 
-// withConfigured returns the configured settings of an object that was read
-// again. Only target.path is not a setting.
-func withConfigured(ctx context.Context, read, configured types.Object) (types.Object, diag.Diagnostics) {
+// withConfiguredTarget returns the configured target of a volume that was read
+// again, with the path libvirt reports now.
+func withConfiguredTarget(ctx context.Context, read, configured types.Object) (types.Object, diag.Diagnostics) {
 	if read.IsNull() || read.IsUnknown() || configured.IsNull() || configured.IsUnknown() {
 		return configured, nil
 	}
 	attrs := configured.Attributes()
-	if attrs["path"].IsUnknown() {
-		attrs["path"] = read.Attributes()["path"]
+	if path := read.Attributes()["path"]; !path.IsNull() {
+		attrs["path"] = path
 	}
 	return types.ObjectValue(configured.AttributeTypes(ctx), attrs)
 }
