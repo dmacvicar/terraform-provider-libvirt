@@ -21,7 +21,7 @@ entries:
     description: Configures POSIX ownership and SELinux label metadata for the backing store volume, controlling how the backing file is labeled and accessed on the host. Later changes by libvirt are ignored; changing this setting replaces the volume.
     reference: https://libvirt.org/formatstorage.html#backing-store-elements
   - path: storage_volume.capacity_unit
-    description: Sets the unit used for `capacity` (for example `bytes`, `KiB`, `MiB`, `GiB`), matching libvirt’s `unit` attribute semantics.
+    description: Sets the unit used for `capacity` (for example `bytes`, `KiB`, `MiB`, `GiB`), matching libvirt’s `unit` attribute semantics. If `capacity` is not set, the size is saved in this unit.
     reference: https://libvirt.org/formatstorage.html#storage-volume-general-metadata
   - path: storage_volume.target.encryption.cipher.hash
     description: Sets the hash algorithm used with the encryption cipher (for example `sha256`), with the exact value being user-provided but expected to be supported by the chosen encryption format.

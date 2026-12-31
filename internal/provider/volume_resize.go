@@ -2,9 +2,11 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	golibvirt "github.com/digitalocean/go-libvirt"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -14,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"libvirt.org/go/libvirtxml"
 )
 
@@ -52,6 +55,19 @@ func sizeInBytes(value int64, unit string) (uint64, error) {
 
 func capacityInBytes(capacity types.Int64, unit types.String) (uint64, error) {
 	return sizeInBytes(capacity.ValueInt64(), unit.ValueString())
+}
+
+// capacityInUnit converts a size in bytes to the unit.
+func capacityInUnit(size uint64, unit types.String) (types.Int64, error) {
+	scale, err := sizeInBytes(1, unit.ValueString())
+	if err != nil {
+		return types.Int64Null(), err
+	}
+	if size%scale != 0 {
+		return types.Int64Null(), fmt.Errorf("the volume has %d bytes, which cannot be written in %q. "+
+			"Set capacity too, or remove capacity_unit", size, unit.ValueString())
+	}
+	return types.Int64Value(int64(size / scale)), nil
 }
 
 const capacityChangeDescription = "A larger capacity grows the volume, a smaller one replaces it."
@@ -149,6 +165,76 @@ func (r *VolumeResource) growVolume(volume golibvirt.StorageVol, wanted uint64) 
 		return fmt.Errorf("could not grow the volume from %d to %d bytes: %w", current, wanted, err)
 	}
 	return nil
+}
+
+// fitUploadedVolume grows a new volume to the wanted size after an upload: an
+// image like qcow2 brings its own size. created is the size before the upload.
+func (r *VolumeResource) fitUploadedVolume(volume golibvirt.StorageVol, created, wanted uint64) error {
+	_, current, _, err := r.client.Libvirt().StorageVolGetInfo(volume)
+	if err != nil {
+		return fmt.Errorf("could not read the size of the volume after the upload: %w", err)
+	}
+	grow, err := uploadNeedsGrowing(created, current, wanted)
+	if err != nil || !grow {
+		return err
+	}
+	if err := r.client.Libvirt().StorageVolResize(volume, wanted, 0); err != nil {
+		return fmt.Errorf("could not grow the uploaded image from %d to %d bytes: %w", current, wanted, err)
+	}
+	return nil
+}
+
+// uploadNeedsGrowing compares the size of a volume after an upload with the
+// wanted one. A volume that was already larger before the upload is fine: LVM
+// rounds sizes up. It also cannot resize, so do not ask for it needlessly.
+func uploadNeedsGrowing(created, current, wanted uint64) (bool, error) {
+	if current > max(created, wanted) {
+		return false, fmt.Errorf("the uploaded image has a size of %d bytes, which is more than the configured %d. "+
+			"Set capacity to at least the size of the image, or remove it", current, wanted)
+	}
+	return current < wanted, nil
+}
+
+// refreshPool makes libvirt look at the files of the pool again. libvirt
+// answers with an internal error while another volume is being created in the
+// pool, so wait for that. If the refresh itself fails, libvirt stops the pool
+// and the next try gets another error.
+func (r *VolumeResource) refreshPool(ctx context.Context, pool golibvirt.StoragePool) error {
+	var busy error
+	for {
+		err := r.client.Libvirt().StoragePoolRefresh(pool, 0)
+		if err == nil {
+			return nil
+		}
+		var libvirtErr golibvirt.Error
+		if !errors.As(err, &libvirtErr) || libvirtErr.Code != uint32(golibvirt.ErrInternalError) {
+			return fmt.Errorf("could not refresh the storage pool after the upload: %w", errors.Join(err, busy))
+		}
+		if busy == nil {
+			tflog.Info(ctx, "Storage pool is busy, waiting to refresh it", map[string]any{"pool": pool.Name, "error": err.Error()})
+		}
+		busy = err
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("could not refresh the storage pool after the upload: %w", errors.Join(ctx.Err(), busy))
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// volumeFormat returns the configured target.format.type, or "".
+func volumeFormat(target types.Object) string {
+	if target.IsNull() || target.IsUnknown() {
+		return ""
+	}
+	format, ok := target.Attributes()["format"].(types.Object)
+	if !ok || format.IsNull() || format.IsUnknown() {
+		return ""
+	}
+	if value, ok := format.Attributes()["type"].(types.String); ok {
+		return value.ValueString()
+	}
+	return ""
 }
 
 // activeDomainUsing returns the name of an active domain with the volume as a disk, or "".
