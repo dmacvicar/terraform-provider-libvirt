@@ -7,7 +7,6 @@ import (
 	golibvirt "github.com/digitalocean/go-libvirt"
 	"github.com/dmacvicar/terraform-provider-libvirt/v2/internal/generated"
 	"github.com/dmacvicar/terraform-provider-libvirt/v2/internal/libvirt"
-	"github.com/dmacvicar/terraform-provider-libvirt/v2/internal/util/bytesize"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -26,7 +25,7 @@ var _ resource.ResourceWithImportState = &VolumeResource{}
 
 const volumeDescription = "Manages a storage volume in a libvirt storage pool.\n\n" +
 	"A larger `capacity` grows the volume and keeps its data, if the pool type supports it (directory and file system " +
-	"pools do, LVM and ZFS pools do not). Changing any other setting, or making the volume smaller, replaces it: " +
+	"pools do, LVM pools do not). Changing any other setting, or making the volume smaller, replaces it: " +
 	"**the old volume and its data are deleted**. The plan then says `must be replaced`.\n\n" +
 	"Settings in `target` and `backing_store` are used when the volume is created. If the volume is changed outside " +
 	"Terraform later, the plan does not show it.\n\n" +
@@ -130,6 +129,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 		},
 		"capacity": schema.Int64Attribute{
 			Description: "Volume capacity, in bytes unless capacity_unit is set (required unless using create.content). " +
+				"With create.content the image is grown to this size; if the image is larger, the apply fails. " +
 				"A larger value grows the volume and keeps its data; domains using it must be shut down, and partitions and " +
 				"filesystems inside it are not changed. A smaller value replaces the volume and deletes its data.",
 			Optional: true,
@@ -283,27 +283,35 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 
 	// Determine volume capacity independently from upload length. A configured
 	// capacity may intentionally be larger than the source image.
-	var volumeCapacity int64
-	var volumeCapacityBytes int64
-	if !model.Capacity.IsNull() && !model.Capacity.IsUnknown() {
-		volumeCapacity = model.Capacity.ValueInt64()
-		volumeCapacityBytes, err = bytesize.Convert(volumeCapacity, model.CapacityUnit.ValueString())
+	xmlModel := model.StorageVolumeModel
+	var volumeCapacity uint64 // in bytes
+	hasCapacity := !model.Capacity.IsNull() && !model.Capacity.IsUnknown()
+	if hasCapacity {
+		volumeCapacity, err = capacityInBytes(model.Capacity, model.CapacityUnit)
 		if err != nil {
-			resp.Diagnostics.AddError(
-				"Byte size conversion failed",
-				fmt.Sprintf("Failed to convert volume capacity to bytes: %s", err),
-			)
+			resp.Diagnostics.AddAttributeError(path.Root("capacity"), "Invalid Capacity", err.Error())
 			return
 		}
-		if uploadCapacity != nil && volumeCapacityBytes < *uploadCapacity {
-			resp.Diagnostics.AddError(
+		// The file of an image can be larger than the disk in it, so only
+		// check raw content here. Images are checked after the upload.
+		format := volumeFormat(model.Target)
+		if (format == "" || format == "raw") && uploadCapacity != nil && volumeCapacity < uint64(*uploadCapacity) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("capacity"),
 				"Insufficient Capacity",
-				fmt.Sprintf("Configured volume capacity %d is smaller than upload content length %d", volumeCapacity, *uploadCapacity),
+				fmt.Sprintf("Configured volume capacity of %d bytes is smaller than upload content length %d", volumeCapacity, *uploadCapacity),
 			)
 			return
 		}
 	} else if uploadCapacity != nil {
-		volumeCapacity = *uploadCapacity
+		volumeCapacity = uint64(*uploadCapacity)
+		if _, err := sizeInBytes(1, model.CapacityUnit.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("capacity_unit"), "Invalid Capacity Unit", err.Error())
+			return
+		}
+		// The content length is in bytes, whatever capacity_unit says.
+		xmlModel.Capacity = types.Int64Value(*uploadCapacity)
+		xmlModel.CapacityUnit = types.StringNull()
 	} else if uploadStream != nil {
 		resp.Diagnostics.AddError(
 			"Missing Capacity",
@@ -317,10 +325,6 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 		)
 		return
 	}
-
-	// Create a model for XML conversion with computed capacity
-	xmlModel := model.StorageVolumeModel
-	xmlModel.Capacity = types.Int64Value(volumeCapacity)
 
 	// Convert model to libvirt XML using generated conversion
 	volumeDef, err := generated.StorageVolumeToXML(ctx, &xmlModel)
@@ -375,7 +379,7 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 
 		uploadLength := volumeCapacity
 		if uploadCapacity != nil {
-			uploadLength = *uploadCapacity
+			uploadLength = uint64(*uploadCapacity)
 		}
 
 		tflog.Info(ctx, "Uploading content to volume", map[string]any{
@@ -390,9 +394,16 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 			}
 		}
 
+		_, createdCapacity, _, err := r.client.Libvirt().StorageVolGetInfo(volume)
+		if err != nil {
+			volumeCleanup()
+			resp.Diagnostics.AddError("Volume Upload Failed", fmt.Sprintf("Failed to read the size of the volume: %s", err))
+			return
+		}
+
 		// Upload the content using StorageVolUpload
 		// The 0 flag means start at offset 0; length is the source byte count.
-		err = r.client.Libvirt().StorageVolUpload(volume, uploadStream.Reader, 0, uint64(uploadLength), 0)
+		err = r.client.Libvirt().StorageVolUpload(volume, uploadStream.Reader, 0, uploadLength, 0)
 		if err != nil {
 			// Upload failed, try to clean up the volume (ignore cleanup errors to preserve original error)
 			volumeCleanup()
@@ -407,33 +418,30 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 			"bytes": uploadCapacity,
 		})
 
-		if !model.Capacity.IsNull() && !model.Capacity.IsUnknown() {
-			errSummary := "Volume resize after upload failed"
-			_, uploadedCapacity, _, err := r.client.Libvirt().StorageVolGetInfo(volume)
+		// Without a configured format libvirt has to look at the content before
+		// it knows the size.
+		if volumeFormat(model.Target) == "" {
+			if err := r.refreshPool(ctx, pool); err != nil {
+				volumeCleanup()
+				resp.Diagnostics.AddError("Volume Upload Failed", err.Error())
+				return
+			}
+		}
+		if hasCapacity {
+			if err := r.fitUploadedVolume(volume, createdCapacity, volumeCapacity); err != nil {
+				volumeCleanup()
+				resp.Diagnostics.AddAttributeError(path.Root("capacity"), "Capacity Not Applied", err.Error())
+				return
+			}
+		} else if model.CapacityUnit.ValueString() != "" {
+			// Not configured: save the size in the configured unit.
+			_, size, _, err := r.client.Libvirt().StorageVolGetInfo(volume)
+			if err == nil {
+				model.Capacity, err = capacityInUnit(size, model.CapacityUnit)
+			}
 			if err != nil {
 				volumeCleanup()
-				resp.Diagnostics.AddError(
-					errSummary,
-					fmt.Sprintf("Failed to get volume capacity after upload: %s", err),
-				)
-				return
-			}
-
-			if int64(uploadedCapacity) > volumeCapacityBytes {
-				volumeCleanup()
-				resp.Diagnostics.AddError(
-					errSummary,
-					fmt.Sprintf("Uploaded volume capacity %d is larger than defined capacity %d", uploadedCapacity, volumeCapacityBytes),
-				)
-				return
-			}
-
-			if err := r.client.Libvirt().StorageVolResize(volume, uint64(volumeCapacityBytes), 0); err != nil {
-				volumeCleanup()
-				resp.Diagnostics.AddError(
-					errSummary,
-					fmt.Sprintf("Could not resize volume: %s", err),
-				)
+				resp.Diagnostics.AddAttributeError(path.Root("capacity_unit"), "Invalid Capacity Unit", err.Error())
 				return
 			}
 		}
@@ -632,14 +640,11 @@ func (r *VolumeResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 	if plan.Capacity.IsUnknown() {
 		// Not configured: keep the size, in the configured unit.
-		scale, err := sizeInBytes(1, plan.CapacityUnit.ValueString())
-		if err != nil || before%scale != 0 {
-			resp.Diagnostics.AddAttributeError(path.Root("capacity_unit"), "Invalid Capacity Unit",
-				fmt.Sprintf("The volume has %d bytes, which cannot be written in %q. Set capacity too, or remove capacity_unit.",
-					before, plan.CapacityUnit.ValueString()))
+		plan.Capacity, err = capacityInUnit(before, plan.CapacityUnit)
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("capacity_unit"), "Invalid Capacity Unit", err.Error())
 			return
 		}
-		plan.Capacity = types.Int64Value(int64(before / scale))
 	}
 	wanted, err := capacityInBytes(plan.Capacity, plan.CapacityUnit)
 	if err != nil {

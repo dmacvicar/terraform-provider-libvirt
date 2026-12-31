@@ -71,3 +71,22 @@ resource "libvirt_volume" "from_local" {
   }
   # capacity is automatically computed from file size
 }
+
+# Volume from an image, grown to 20 GiB
+resource "libvirt_volume" "from_image" {
+  name          = "disk.qcow2"
+  pool          = "default"
+  capacity      = 20
+  capacity_unit = "GiB"
+  target = {
+    format = {
+      type = "qcow2"
+    }
+  }
+
+  create = {
+    content = {
+      url = "/path/to/local/image.qcow2"
+    }
+  }
+}

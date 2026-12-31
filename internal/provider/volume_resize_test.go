@@ -272,3 +272,126 @@ resource "libvirt_volume" "test" {
 }
 `, poolPath, format, capacity, create)
 }
+
+func TestUploadNeedsGrowing(t *testing.T) {
+	for _, tt := range []struct {
+		name                     string
+		created, current, wanted uint64
+		grow, fails              bool
+	}{
+		{name: "image is smaller", created: 5, current: 1, wanted: 5, grow: true},
+		{name: "same size", created: 5, current: 5, wanted: 5},
+		{name: "pool rounded the size up", created: 8, current: 8, wanted: 5},
+		{name: "image is larger", created: 5, current: 9, wanted: 5, fails: true},
+	} {
+		grow, err := uploadNeedsGrowing(tt.created, tt.current, tt.wanted)
+		if grow != tt.grow || (err != nil) != tt.fails {
+			t.Errorf("%s: %v, %v", tt.name, grow, err)
+		}
+	}
+}
+
+func TestAccVolumeResource_uploadCapacity(t *testing.T) {
+	const qcow2 = `target = { format = { type = "qcow2" } }`
+	for name, tt := range map[string]struct {
+		target, capacity, source string
+		want                     uint64
+		err                      string
+	}{
+		"unit":               {qcow2, "capacity = 2\n capacity_unit = \"GiB\"", "", 2 << 30, ""},
+		"lowercase unit":     {qcow2, "capacity = 2\n capacity_unit = \"gib\"", "", 2 << 30, ""},
+		"bytes":              {qcow2, "capacity = 2147483648", "", 2 << 30, ""},
+		"same size":          {qcow2, "capacity = 1\n capacity_unit = \"GiB\"", "", 1 << 30, ""},
+		"no format":          {"", "capacity = 2147483648", "", 2 << 30, ""},
+		"no capacity":        {qcow2, "", "", 1 << 30, ""},
+		"smaller than image": {qcow2, "capacity = 536870912", "", 0, `size\s+of\s+1073741824\s+bytes`},
+		"only a unit, image": {"", `capacity_unit = "MiB"`, "", 1 << 30, ""},
+		"only a unit":        {"", `capacity_unit = "KiB"`, "raw", 1 << 20, ""},
+		"unknown unit":       {qcow2, "capacity = 2\n capacity_unit = \"XiB\"", "", 0, `unknown\s+unit`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := "libvirt_volume.image.path"
+			if tt.source == "raw" {
+				source := filepath.Join(t.TempDir(), "source.img")
+				if err := os.WriteFile(source, bytes.Repeat([]byte("data"), 1<<18), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				url = fmt.Sprintf("%q", source)
+			}
+			step := resource.TestStep{Config: testAccVolumeResourceConfigUploadCapacity(t.TempDir(), tt.target, tt.capacity, url)}
+			if tt.err != "" {
+				step.ExpectError = regexp.MustCompile(tt.err)
+			} else {
+				step.Check = testAccCheckVolumeOnHost(tt.want, nil)
+			}
+			resource.Test(t, resource.TestCase{
+				PreCheck:                 func() { testAccPreCheck(t) },
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Steps:                    []resource.TestStep{step},
+			})
+		})
+	}
+}
+
+// The image is an empty qcow2 volume of 1 GiB.
+func testAccVolumeResourceConfigUploadCapacity(poolPath, target, capacity, url string) string {
+	return fmt.Sprintf(`
+resource "libvirt_pool" "test" {
+  name = "test-pool-upload-capacity"
+  type = "dir"
+  target = {
+    path = %[1]q
+  }
+}
+
+resource "libvirt_volume" "image" {
+  name          = "test-image"
+  pool          = libvirt_pool.test.name
+  capacity      = 1
+  capacity_unit = "gib"
+  target = {
+    format      = { type = "qcow2" }
+    permissions = { mode = "0644" }
+  }
+}
+
+resource "libvirt_volume" "test" {
+  name = "test-upload-capacity"
+  pool = libvirt_pool.test.name
+  %[2]s
+  %[3]s
+  create = { content = { url = %[4]s } }
+}
+`, poolPath, target, capacity, url)
+}
+
+func TestAccVolumeResource_uploadWithOnlyUnit(t *testing.T) {
+	poolPath := t.TempDir()
+	source := filepath.Join(t.TempDir(), "source.img")
+	content := bytes.Repeat([]byte("data"), 1<<18)
+	if err := os.WriteFile(source, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := func(capacity string) string {
+		return testAccVolumeResourceConfigUploadCapacity(poolPath, "", capacity, fmt.Sprintf("%q", source))
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config(`capacity_unit = "GiB"`), ExpectError: regexp.MustCompile(`cannot\s+be\s+written\s+in`)},
+			{
+				Config: config(`capacity_unit = "KiB"`),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckVolumeOnHost(1<<20, content),
+					resource.TestCheckResourceAttr("libvirt_volume.test", "capacity", "1024"),
+				),
+			},
+			{
+				Config:           config("capacity = 2\n capacity_unit = \"MiB\""),
+				ConfigPlanChecks: volumeAction(plancheck.ResourceActionUpdate),
+				Check:            testAccCheckVolumeOnHost(2<<20, content),
+			},
+		},
+	})
+}
