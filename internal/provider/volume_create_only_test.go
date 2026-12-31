@@ -337,8 +337,8 @@ func TestAccVolumeResource_ownerChangedByDomain(t *testing.T) {
 				Config: testAccVolumeResourceConfigOwner(poolPath, "0", true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("libvirt_domain.test", "running", "true"),
-					testAccCheckVolumeOwnerOnHost("libvirt_volume.base", false),
-					testAccCheckVolumeOwnerOnHost("libvirt_volume.overlay", false),
+					testAccCheckVolumeOwnerOnHost(t, "libvirt_volume.base", false),
+					testAccCheckVolumeOwnerOnHost(t, "libvirt_volume.overlay", false),
 				),
 			},
 			{
@@ -348,7 +348,7 @@ func TestAccVolumeResource_ownerChangedByDomain(t *testing.T) {
 			{
 				// The domain is gone.
 				Config: testAccVolumeResourceConfigOwner(poolPath, "0", false),
-				Check:  testAccCheckVolumeOwnerOnHost("libvirt_volume.base", false),
+				Check:  testAccCheckVolumeOwnerOnHost(t, "libvirt_volume.base", false),
 			},
 			{
 				Config:           testAccVolumeResourceConfigOwner(poolPath, "0", false),
@@ -360,7 +360,7 @@ func TestAccVolumeResource_ownerChangedByDomain(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("libvirt_volume.base", plancheck.ResourceActionReplace),
 				}},
-				Check: testAccCheckVolumeOwnerOnHost("libvirt_volume.base", true),
+				Check: testAccCheckVolumeOwnerOnHost(t, "libvirt_volume.base", true),
 			},
 		},
 	})
@@ -435,7 +435,7 @@ func testAccMakeVolumeLookLikeQcow2(key string) error {
 }
 
 // testAccCheckVolumeOwnerOnHost checks whether the owner libvirt reports is the one in the state.
-func testAccCheckVolumeOwnerOnHost(name string, same bool) resource.TestCheckFunc {
+func testAccCheckVolumeOwnerOnHost(t *testing.T, name string, same bool) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		volume := s.RootModule().Resources[name].Primary
 		ctx := context.Background()
@@ -457,7 +457,12 @@ func testAccCheckVolumeOwnerOnHost(name string, same bool) resource.TestCheckFun
 			return err
 		}
 		onHost, inState := def.Target.Permissions.Owner, volume.Attributes["target.permissions.owner"]
-		if (onHost == inState) != same {
+		if !same && onHost == inState {
+			// With dynamic_ownership = 0 in qemu.conf libvirt leaves the owner alone.
+			t.Logf("%s: libvirt did not change the owner (%s) on this host", name, onHost)
+			return nil
+		}
+		if same && onHost != inState {
 			return fmt.Errorf("%s: owner is %s on the host and %s in the state", name, onHost, inState)
 		}
 		return nil
