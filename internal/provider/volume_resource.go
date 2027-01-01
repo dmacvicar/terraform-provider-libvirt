@@ -326,6 +326,14 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
+	// An upload overwrites the volume, so preallocating a file only wastes space,
+	// and the leftover allocation can block growing the image afterwards.
+	if uploadStream != nil && (model.Allocation.IsNull() || model.Allocation.IsUnknown()) {
+		if fileBased, err := r.poolIsFileBased(pool); err == nil && fileBased {
+			xmlModel.Allocation = types.Int64Value(0)
+		}
+	}
+
 	// Convert model to libvirt XML using generated conversion
 	volumeDef, err := generated.StorageVolumeToXML(ctx, &xmlModel)
 	if err != nil {

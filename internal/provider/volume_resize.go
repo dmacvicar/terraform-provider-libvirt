@@ -170,9 +170,13 @@ func (r *VolumeResource) growVolume(volume golibvirt.StorageVol, wanted uint64) 
 // fitUploadedVolume grows a new volume to the wanted size after an upload: an
 // image like qcow2 brings its own size. created is the size before the upload.
 func (r *VolumeResource) fitUploadedVolume(volume golibvirt.StorageVol, created, wanted uint64) error {
-	_, current, _, err := r.client.Libvirt().StorageVolGetInfo(volume)
+	_, current, allocation, err := r.client.Libvirt().StorageVolGetInfo(volume)
 	if err != nil {
 		return fmt.Errorf("could not read the size of the volume after the upload: %w", err)
+	}
+	if allocation > wanted {
+		return fmt.Errorf("the uploaded image uses %d bytes on disk, which is more than the configured %d; "+
+			"libvirt cannot grow an image to less than it already occupies. Set capacity above that size", allocation, wanted)
 	}
 	grow, err := uploadNeedsGrowing(created, current, wanted)
 	if err != nil || !grow {
@@ -297,4 +301,20 @@ func domainUsesVolume(def *libvirtxml.Domain, pool, name, volumePath string) boo
 		}
 	}
 	return false
+}
+
+func (r *VolumeResource) poolIsFileBased(pool golibvirt.StoragePool) (bool, error) {
+	xmlDoc, err := r.client.Libvirt().StoragePoolGetXMLDesc(pool, 0)
+	if err != nil {
+		return false, err
+	}
+	var def libvirtxml.StoragePool
+	if err := def.Unmarshal(xmlDoc); err != nil {
+		return false, err
+	}
+	switch def.Type {
+	case "dir", "fs", "netfs":
+		return true, nil
+	}
+	return false, nil
 }
