@@ -222,6 +222,24 @@ func (r *VolumeResource) refreshPool(ctx context.Context, pool golibvirt.Storage
 	}
 }
 
+// poolStoresFiles reports whether the volumes of the pool are plain files. In
+// other pools, like LVM, a smaller allocation makes another kind of volume.
+func (r *VolumeResource) poolStoresFiles(pool golibvirt.StoragePool) (bool, error) {
+	xmlDoc, err := r.client.Libvirt().StoragePoolGetXMLDesc(pool, 0)
+	if err != nil {
+		return false, fmt.Errorf("could not read the type of the storage pool: %w", err)
+	}
+	var def libvirtxml.StoragePool
+	if err := def.Unmarshal(xmlDoc); err != nil {
+		return false, fmt.Errorf("could not read the type of the storage pool: %w", err)
+	}
+	switch def.Type {
+	case "dir", "fs", "netfs", "vstorage":
+		return true, nil
+	}
+	return false, nil
+}
+
 // volumeFormat returns the configured target.format.type, or "".
 func volumeFormat(target types.Object) string {
 	if target.IsNull() || target.IsUnknown() {
