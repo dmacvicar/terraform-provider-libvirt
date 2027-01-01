@@ -7,7 +7,6 @@ on:
   push:
     branches:
       - main
-      - ci # commits are tested here before they go to main
     paths-ignore:
       - '*.md'
       - 'docs/*'
