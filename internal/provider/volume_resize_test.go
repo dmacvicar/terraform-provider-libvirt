@@ -78,6 +78,32 @@ func TestDomainUsesVolumeIndirectly(t *testing.T) {
 	}
 }
 
+func TestVolumeUses(t *testing.T) {
+	const disk = `<disk type="file"><source file="/pool/a"/><target dev="vda"/>%s</disk>`
+	for name, tt := range map[string]struct {
+		devices string
+		disks   int
+		other   bool
+	}{
+		"writable disk":        {fmt.Sprintf(disk, ""), 1, false},
+		"read-only disk":       {fmt.Sprintf(disk, "<readonly/>"), 0, true},
+		"transient disk":       {fmt.Sprintf(disk, "<transient/>"), 0, true},
+		"disk being copied":    {fmt.Sprintf(disk, `<mirror type="file" job="copy"><source file="/pool/copy"/></mirror>`), 0, true},
+		"attached twice":       {fmt.Sprintf(disk, "") + `<disk type="file"><source file="/pool/a"/><target dev="vdb"/></disk>`, 2, false},
+		"disk and file system": {fmt.Sprintf(disk, "") + `<filesystem type="file"><source file="/pool/a"/><target dir="/"/></filesystem>`, 1, true},
+		"another volume":       {`<disk type="file"><source file="/pool/b"/><target dev="vda"/></disk>`, 0, false},
+	} {
+		var def libvirtxml.Domain
+		if err := def.Unmarshal(`<domain type="kvm"><devices>` + tt.devices + `</devices></domain>`); err != nil {
+			t.Fatal(err)
+		}
+		disks, other := volumeUses(&def, "p", "a", "/pool/a")
+		if len(disks) != tt.disks || other != tt.other {
+			t.Errorf("%s: disks %v, other %v; want %d disks, other %v", name, disks, other, tt.disks, tt.other)
+		}
+	}
+}
+
 func volumeAction(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
 	return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("libvirt_volume.test", action)}}
 }
@@ -149,7 +175,7 @@ func TestAccVolumeResource_growQcow2(t *testing.T) {
 	})
 }
 
-func TestAccVolumeResource_growRefusedWhileDomainRuns(t *testing.T) {
+func TestAccVolumeResource_growWhileDomainRuns(t *testing.T) {
 	poolPath := t.TempDir()
 	// QEMU runs as another user and must be able to reach the volume.
 	for _, dir := range []string{filepath.Dir(poolPath), poolPath} {
@@ -190,8 +216,13 @@ resource "libvirt_domain" "test" {
 		Steps: []resource.TestStep{
 			{Config: config("10485760", true)},
 			{
-				Config:      config("20971520", true),
-				ExpectError: regexp.MustCompile(`"test-domain-volume-resize"\s+is\s+running`),
+				// The domain resizes its disk, so the guest sees the new size too.
+				Config:           config("20971520", true),
+				ConfigPlanChecks: volumeAction(plancheck.ResourceActionUpdate),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckVolumeOnHost(20971520, nil),
+					testAccCheckDomainDiskSize("test-domain-volume-resize", "vda", 20971520),
+				),
 			},
 			{
 				Config: config("10485760", false),
@@ -216,6 +247,29 @@ func testAccGrowVolume(key string, capacity uint64) error {
 		return err
 	}
 	return client.Libvirt().StorageVolResize(volume, capacity, 0)
+}
+
+// testAccCheckDomainDiskSize checks the size that the running domain sees.
+func testAccCheckDomainDiskSize(name, disk string, capacity uint64) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		client, err := libvirtclient.NewClient(context.Background(), testAccLibvirtURI())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = client.Close() }()
+		domain, err := client.Libvirt().DomainLookupByName(name)
+		if err != nil {
+			return err
+		}
+		_, got, _, err := client.Libvirt().DomainGetBlockInfo(domain, disk, 0)
+		if err != nil {
+			return err
+		}
+		if got != capacity {
+			return fmt.Errorf("disk %s of domain %s has %d bytes, want %d", disk, name, got, capacity)
+		}
+		return nil
+	}
 }
 
 // testAccCheckVolumeOnHost checks the real size of the volume, and what it starts with.
