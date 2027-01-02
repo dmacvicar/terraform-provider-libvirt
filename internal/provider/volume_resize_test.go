@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	libvirtclient "github.com/dmacvicar/terraform-provider-libvirt/v2/internal/libvirt"
@@ -305,6 +307,29 @@ func testAccCheckVolumeOnHost(capacity uint64, content []byte) resource.TestChec
 	}
 }
 
+// testAccCheckVolumeAllocation checks the space the volume uses on the host.
+func testAccCheckVolumeAllocation(atLeast, below uint64) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		client, err := libvirtclient.NewClient(context.Background(), testAccLibvirtURI())
+		if err != nil {
+			return err
+		}
+		defer func() { _ = client.Close() }()
+		volume, err := client.Libvirt().StorageVolLookupByKey(s.RootModule().Resources["libvirt_volume.test"].Primary.ID)
+		if err != nil {
+			return err
+		}
+		_, _, got, err := client.Libvirt().StorageVolGetInfo(volume)
+		if err != nil {
+			return err
+		}
+		if got < atLeast || got >= below {
+			return fmt.Errorf("volume uses %d bytes, want at least %d and less than %d", got, atLeast, below)
+		}
+		return nil
+	}
+}
+
 func testAccVolumeResourceConfigResize(poolPath, format, capacity, create string) string {
 	return fmt.Sprintf(`
 resource "libvirt_pool" "test" {
@@ -384,6 +409,51 @@ func TestAccVolumeResource_uploadCapacity(t *testing.T) {
 				Steps:                    []resource.TestStep{step},
 			})
 		})
+	}
+}
+
+// Without a format an uploaded image must not get its full size reserved:
+// growing it then fails on ext4. Raw content and a configured allocation do.
+func TestAccVolumeResource_uploadAllocation(t *testing.T) {
+	raw := filepath.Join(t.TempDir(), "source.img")
+	if err := os.WriteFile(raw, bytes.Repeat([]byte("data"), 1<<18), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const image = "libvirt_volume.image.path"
+	for name, tt := range map[string]struct {
+		sizes, url               string
+		capacity, atLeast, below uint64
+	}{
+		"image":                 {"capacity = 2147483648", image, 2 << 30, 0, 1 << 30},
+		"image with allocation": {"capacity = 2147483648\n allocation = 1073741824", image, 2 << 30, 1 << 30, 2 << 30},
+		"raw":                   {"capacity = 16777216", fmt.Sprintf("%q", raw), 16 << 20, 16 << 20, 32 << 20},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resource.Test(t, resource.TestCase{
+				PreCheck:                 func() { testAccPreCheck(t) },
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Steps: []resource.TestStep{{
+					Config: testAccVolumeResourceConfigUploadCapacity(t.TempDir(), "", tt.sizes, tt.url),
+					Check: resource.ComposeTestCheckFunc(
+						testAccCheckVolumeOnHost(tt.capacity, nil),
+						testAccCheckVolumeAllocation(tt.atLeast, tt.below),
+					),
+				}},
+			})
+		})
+	}
+}
+
+func TestIsQcow2(t *testing.T) {
+	for content, want := range map[string]bool{"QFI\xfb and more": true, "raw content": false, "QF": false, "": false} {
+		stream := &URLStream{Reader: io.NopCloser(strings.NewReader(content))}
+		got, err := stream.isQcow2()
+		if err != nil || got != want {
+			t.Errorf("%q: %v, %v", content, got, err)
+		}
+		if all, err := io.ReadAll(stream.Reader); err != nil || string(all) != content {
+			t.Errorf("%q: read %q, %v afterwards", content, all, err)
+		}
 	}
 }
 

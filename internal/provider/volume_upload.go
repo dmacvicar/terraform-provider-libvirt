@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -15,6 +17,20 @@ import (
 type URLStream struct {
 	Reader io.ReadCloser
 	Size   *int64
+}
+
+// isQcow2 looks at the first bytes of the stream, without consuming them.
+func (s *URLStream) isQcow2() (bool, error) {
+	buffered := bufio.NewReader(s.Reader)
+	start, err := buffered.Peek(4)
+	s.Reader = struct {
+		io.Reader
+		io.Closer
+	}{buffered, s.Reader}
+	if err != nil && err != io.EOF {
+		return false, fmt.Errorf("could not read the content to upload: %w", err)
+	}
+	return bytes.Equal(start, []byte("QFI\xfb")), nil
 }
 
 // OpenURLStream opens a URL for reading and returns the stream with its size.

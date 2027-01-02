@@ -139,7 +139,7 @@ func (r *VolumeResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			},
 		},
 		"allocation": schema.Int64Attribute{
-			Description: "Initial volume allocation in bytes. Omit to use libvirt's default full allocation; set below capacity to request sparse allocation where supported.",
+			Description: "Initial volume allocation in bytes. Omit to use libvirt's default full allocation; set below capacity to request sparse allocation where supported. An uploaded qcow2 image without target.format reserves no space by default in pools that store files.",
 			Optional:    true,
 			Computed:    true,
 			PlanModifiers: []planmodifier.Int64{
@@ -326,10 +326,20 @@ func (r *VolumeResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	// An upload overwrites the volume, so preallocating a file only wastes space,
-	// and the leftover allocation can block growing the image afterwards.
-	if uploadStream != nil && (model.Allocation.IsNull() || model.Allocation.IsUnknown()) {
-		if fileBased, err := r.poolIsFileBased(pool); err == nil && fileBased {
+	// Without a format libvirt creates a raw file and reserves its full size.
+	// An uploaded qcow2 image keeps that space, and libvirt then refuses to
+	// resize it if the file system needs a little more than the size (ext4 does).
+	if uploadStream != nil && volumeFormat(model.Target) == "" && (model.Allocation.IsNull() || model.Allocation.IsUnknown()) {
+		image, err := uploadStream.isQcow2()
+		if err == nil && image {
+			image, err = r.poolStoresFiles(pool)
+		}
+		if err != nil {
+			_ = uploadStream.Reader.Close()
+			resp.Diagnostics.AddError("Volume Creation Failed", err.Error())
+			return
+		}
+		if image {
 			xmlModel.Allocation = types.Int64Value(0)
 		}
 	}

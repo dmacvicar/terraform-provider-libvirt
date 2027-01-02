@@ -128,7 +128,7 @@ See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
 
 ### Optional
 
-- `allocation` (Number) Initial volume allocation in bytes. Omit to use libvirt's default full allocation; set below capacity to request sparse allocation where supported.
+- `allocation` (Number) Initial volume allocation in bytes. Omit to use libvirt's default full allocation; set below capacity to request sparse allocation where supported. An uploaded qcow2 image without target.format reserves no space by default in pools that store files.
 - `allocation_unit` (String) Sets the unit for the allocation value (for example, "bytes", "KiB", "MiB", "GiB"); if omitted, libvirt uses its default unit semantics.
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
