@@ -133,7 +133,7 @@ See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
 - `backing_store` (Attributes) Configures an optional backing store volume for copy-on-write images, enabling layered storage where this volume records changes on top of another image. (see [below for nested schema](#nestedatt--backing_store))
-- `capacity` (Number) Volume capacity, in bytes unless capacity_unit is set (required unless using create.content). With create.content the image is grown to this size; if the image is larger, the apply fails. A larger value grows the volume and keeps its data; domains using it must be shut down, and partitions and filesystems inside it are not changed. A smaller value replaces the volume and deletes its data.
+- `capacity` (Number) Volume capacity, in bytes unless capacity_unit is set (required unless using create.content). With create.content the image is grown to this size; if the image is larger, the apply fails. A larger value grows the volume and keeps its data. When the volume is in use by a domain, live resizing will be attempted. Partitions and filesystems inside it are not changed. A smaller value replaces the volume and deletes its data.
 - `capacity_unit` (String) Sets the unit used for `capacity` (for example `bytes`, `KiB`, `MiB`, `GiB`), matching libvirt’s `unit` attribute semantics. If `capacity` is not set, the size is saved in this unit.
 
 See: <https://libvirt.org/formatstorage.html#storage-volume-general-metadata>
