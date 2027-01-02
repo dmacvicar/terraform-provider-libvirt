@@ -137,7 +137,9 @@ func (r *VolumeResource) updateCapacity(ctx context.Context, model *VolumeResour
 	model.BackingStore = planModel.BackingStore
 }
 
-// growVolume makes the volume at least as large as wanted. It never shrinks it.
+// growVolume makes the volume at least as large as wanted. It never shrinks
+// it. A volume that is the disk of a running domain is grown through the
+// domain, so that the guest sees the new size.
 func (r *VolumeResource) growVolume(volume golibvirt.StorageVol, wanted uint64) error {
 	_, current, _, err := r.client.Libvirt().StorageVolGetInfo(volume)
 	if err != nil {
@@ -151,18 +153,38 @@ func (r *VolumeResource) growVolume(volume golibvirt.StorageVol, wanted uint64) 
 			"Shrinking would lose data; set capacity to the real size, or larger", current, wanted)
 	}
 
-	// libvirt does not check this. qcow2 files are locked by QEMU, but a raw
-	// volume would grow without the domain noticing.
-	domain, err := r.activeDomainUsing(volume)
+	// libvirt does not check for running domains. qcow2 files are locked by
+	// QEMU, but a raw volume would grow without the domain noticing.
+	users, err := r.activeDomainsUsing(volume)
 	if err != nil {
 		return err
 	}
-	if domain != "" {
-		return fmt.Errorf("domain %q is running and uses the volume. Shut it down and apply again", domain)
+	if len(users) > 0 {
+		return r.growLiveVolume(users, current, wanted)
 	}
 
 	if err := r.client.Libvirt().StorageVolResize(volume, wanted, 0); err != nil {
 		return fmt.Errorf("could not grow the volume from %d to %d bytes: %w", current, wanted, err)
+	}
+	return nil
+}
+
+// growLiveVolume grows a volume through the running domain that has it as a
+// disk, so that QEMU resizes the image and tells the guest.
+func (r *VolumeResource) growLiveVolume(users []volumeUser, current, wanted uint64) error {
+	if len(users) > 1 {
+		return fmt.Errorf("domains %q and %q are running and both use the volume. "+
+			"Shut them down and apply again", users[0].domain.Name, users[1].domain.Name)
+	}
+	user := users[0]
+	if user.disk == "" {
+		return fmt.Errorf("domain %q is running and uses the volume, but not as a single writable disk, "+
+			"so it cannot be resized live. Shut it down and apply again", user.domain.Name)
+	}
+	err := r.client.Libvirt().DomainBlockResize(user.domain, user.disk, wanted, golibvirt.DomainBlockResizeBytes)
+	if err != nil {
+		return fmt.Errorf("could not grow disk %q of the running domain %q from %d to %d bytes: %w",
+			user.disk, user.domain.Name, current, wanted, err)
 	}
 	return nil
 }
@@ -255,40 +277,71 @@ func volumeFormat(target types.Object) string {
 	return ""
 }
 
-// activeDomainUsing returns the name of an active domain with the volume as a disk, or "".
+// volumeUser is an active domain that uses a volume. disk is the target of the
+// disk to resize, or "" if the volume cannot be resized through the domain.
+type volumeUser struct {
+	domain golibvirt.Domain
+	disk   string
+}
+
+// activeDomainUsing returns the name of an active domain that uses the volume, or "".
 func (r *VolumeResource) activeDomainUsing(volume golibvirt.StorageVol) (string, error) {
+	users, err := r.activeDomainsUsing(volume)
+	if err != nil || len(users) == 0 {
+		return "", err
+	}
+	return users[0].domain.Name, nil
+}
+
+// activeDomainsUsing returns the active domains that use the volume.
+func (r *VolumeResource) activeDomainsUsing(volume golibvirt.StorageVol) ([]volumeUser, error) {
 	volumePath, err := r.client.Libvirt().StorageVolGetPath(volume)
 	if err != nil {
-		return "", fmt.Errorf("could not read the path of the volume: %w", err)
+		return nil, fmt.Errorf("could not read the path of the volume: %w", err)
 	}
 	domains, _, err := r.client.Libvirt().ConnectListAllDomains(1, golibvirt.ConnectListDomainsActive)
 	if err != nil {
-		return "", fmt.Errorf("could not list the running domains: %w", err)
+		return nil, fmt.Errorf("could not list the running domains: %w", err)
 	}
+	var users []volumeUser
 	for _, domain := range domains {
 		xmlDoc, err := r.client.Libvirt().DomainGetXMLDesc(domain, 0)
 		if err != nil {
 			if golibvirt.IsNotFound(err) {
 				continue // stopped since it was listed
 			}
-			return "", fmt.Errorf("could not check whether domain %q uses the volume: %w", domain.Name, err)
+			return nil, fmt.Errorf("could not check whether domain %q uses the volume: %w", domain.Name, err)
 		}
 		var def libvirtxml.Domain
 		if err := def.Unmarshal(xmlDoc); err != nil {
-			return "", fmt.Errorf("could not check whether domain %q uses the volume: %w", domain.Name, err)
+			return nil, fmt.Errorf("could not check whether domain %q uses the volume: %w", domain.Name, err)
 		}
-		if domainUsesVolume(&def, volume.Pool, volume.Name, volumePath) {
-			return domain.Name, nil
+		disks, other := volumeUses(&def, volume.Pool, volume.Name, volumePath)
+		if len(disks) == 0 && !other {
+			continue
 		}
+		user := volumeUser{domain: domain}
+		if len(disks) == 1 && !other {
+			user.disk = disks[0]
+		}
+		users = append(users, user)
 	}
-	return "", nil
+	return users, nil
 }
 
-// domainUsesVolume looks at the disks of the domain, their backing files and
-// copy targets, and at file systems.
+// domainUsesVolume reports whether the domain uses the volume in any way.
 func domainUsesVolume(def *libvirtxml.Domain, pool, name, volumePath string) bool {
+	disks, other := volumeUses(def, pool, name, volumePath)
+	return len(disks) > 0 || other
+}
+
+// volumeUses looks at the disks of the domain, their backing files and copy
+// targets, and at file systems. disks has the targets of the disks with the
+// volume as their own writable image, which can be resized while the domain
+// runs. other reports any other use.
+func volumeUses(def *libvirtxml.Domain, pool, name, volumePath string) (disks []string, other bool) {
 	if def.Devices == nil {
-		return false
+		return nil, false
 	}
 	matches := func(source *libvirtxml.DomainDiskSource) bool {
 		return source != nil &&
@@ -297,12 +350,20 @@ func domainUsesVolume(def *libvirtxml.Domain, pool, name, volumePath string) boo
 				source.Volume != nil && source.Volume.Pool == pool && source.Volume.Volume == name)
 	}
 	for _, disk := range def.Devices.Disks {
-		if matches(disk.Source) || disk.Mirror != nil && matches(disk.Mirror.Source) {
-			return true
+		if matches(disk.Source) {
+			if disk.Target != nil && disk.Target.Dev != "" &&
+				disk.ReadOnly == nil && disk.Transient == nil && disk.Mirror == nil {
+				disks = append(disks, disk.Target.Dev)
+			} else {
+				other = true
+			}
+		}
+		if disk.Mirror != nil && matches(disk.Mirror.Source) {
+			other = true
 		}
 		for backing := disk.BackingStore; backing != nil; backing = backing.BackingStore {
 			if matches(backing.Source) {
-				return true
+				other = true
 			}
 		}
 	}
@@ -311,8 +372,8 @@ func domainUsesVolume(def *libvirtxml.Domain, pool, name, volumePath string) boo
 			(source.File != nil && source.File.File == volumePath ||
 				source.Block != nil && source.Block.Dev == volumePath ||
 				source.Volume != nil && source.Volume.Pool == pool && source.Volume.Volume == name) {
-			return true
+			other = true
 		}
 	}
-	return false
+	return disks, other
 }
